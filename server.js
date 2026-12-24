@@ -118,6 +118,7 @@ async function onUpdate(u) {
     if (isAdmin(m.from.id)) {
       if (cmd === '/add') { adDraft = true; draft = null; return say(m.chat.id, 'Пришлите видео или картинку до 20 МБ. Подпись покажется на рекламе, а ссылка или @username из неё станет кнопкой. Отмена: /cancel'); }
       if (cmd === '/delete') return listAds(m.chat.id);
+      if (cmd === '/fix') { queue = queue.then(() => fixVideos(m.chat.id)).catch(e => console.error(e)); return; }
       if (adDraft && pickMedia(m)) { adDraft = false; queue = queue.then(() => addAd(m.chat.id, m)).catch(e => console.error(e)); return; }
       if (cmd === '/send') {
         adDraft = false;
@@ -287,12 +288,43 @@ const probe = async file => {
   const d = /Duration: (\d+):(\d+):([\d.]+)/.exec(log);
   return { sec: d ? d[1] * 3600 + d[2] * 60 + +d[3] : 0, video: /Video: (\w+)[^\n]*/.exec(log), audio: /Audio: (\w+)/.exec(log) };
 };
+// телефоны гарантированно играют только 8-битный H.264 4:2:0 не больше 1920 по стороне;
+// 10-битный (yuv420p10le) на многих даёт чёрный экран
+function playable(info) {
+  const line = info.video?.[0] || '', size = /, (\d{2,5})x(\d{2,5})/.exec(line);
+  return info.video?.[1] === 'h264' && /\byuvj?420p(?!\w)/.test(line) && !!size && Math.max(size[1], size[2]) <= 1920 && (!info.audio || info.audio[1] === 'aac');
+}
+// /fix: перекодировать уже загруженные ролики, которые играют не везде
+async function fixVideos(chat) {
+  let fixed = 0, failed = 0;
+  const list = db.videos.filter(v => v.ready && v.kind === 'video');
+  await say(chat, `Проверяю ролики: ${list.length}. Это может занять много времени.`);
+  for (const v of list) {
+    const src = path.join(TMP, 'fix-' + v.id), name = `${v.id}-f.mp4`, out = path.join(TMP, 'out-' + name);
+    try {
+      if (store.remote) {
+        const r = await fetch(fileUrl(v.file, 36e5, true));
+        if (!r.ok) throw new Error('download ' + r.status);
+        await require('stream/promises').pipeline(r.body, fs.createWriteStream(src));
+      } else await fs.promises.copyFile(path.join(MEDIA, v.file), src);
+      const info = await probe(src);
+      if (playable(info)) continue;
+      await encodeVideo(src, info, out);
+      await store.put(name, out);
+      if (!find(v.id)) { await store.del(name); continue; }
+      const old = v.file; v.file = name; fixed++; save();
+      await store.del(old);
+    } catch (e) { failed++; console.error('fix:', v.id, e.message); }
+    finally { for (const f of [src, out]) fs.rmSync(f, { force: true }); }
+  }
+  await say(chat, `Готово. Перекодировано: ${fixed}, ошибок: ${failed}.`);
+}
 // h264/aac только перепаковываем (быстро), остальное перекодируем
 function encodeVideo(src, info, dest) {
   const heavy = fs.statSync(src).size * 8 / info.sec > Number(process.env.TRANSCODE_OVER_MBPS || 6) * 1e6; // тяжёлое сжимаем, чтобы экономить место
-  const copy = !heavy && info.video[1] === 'h264' && /yuv420p/.test(info.video[0]) && (!info.audio || info.audio[1] === 'aac');
+  const copy = !heavy && playable(info);
   return run(['-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0?', ...(copy ? ['-c', 'copy']
-    : ['-c:v', 'libx264', '-preset', 'superfast', '-crf', '24', '-pix_fmt', 'yuv420p', '-vf', "scale='if(gt(iw,ih),min(1280,iw),-2)':'if(gt(iw,ih),-2,min(1280,ih))'", '-c:a', 'aac', '-threads', '2']),
+    : ['-c:v', 'libx264', '-preset', 'superfast', '-crf', '24', '-pix_fmt', 'yuv420p', '-vf', "scale='if(gt(iw,ih),trunc(min(1280,iw)/2)*2,-2)':'if(gt(iw,ih),-2,trunc(min(1280,ih)/2)*2)'", '-c:a', 'aac', '-threads', '2']),
     '-map_metadata', '-1', '-movflags', '+faststart', dest]);
 }
 async function processUpload(u) {
@@ -554,15 +586,15 @@ async function handleApi(req, res, url) {
   if (action === 'comments') {
     if (post && sub) {
       const i = v.comments.findIndex(c => c.id === sub);
-      if (i < 0 || (!admin && v.comments[i].uid !== uid)) return send(res, 403, { error: 'Нет доступа' });
+      if (i < 0 || (!admin && (v.comments[i].uid !== uid || v.comments[i].peach))) return send(res, 403, { error: 'Нет доступа' });
       v.comments.splice(i, 1); save();
     } else if (post) {
       const text = String((await json(req)).text || '').trim().slice(0, 500);
       if (!text) return send(res, 400, { error: 'Пустой комментарий' });
-      if (v.comments.some(c => c.uid === uid && Date.now() - c.at < 3000)) return send(res, 429, { error: 'Не так быстро' });
+      if (v.comments.some(c => c.uid === uid && !c.peach && Date.now() - c.at < 3000)) return send(res, 429, { error: 'Не так быстро' });
       v.comments.push({ id: crypto.randomUUID().slice(0, 8), uid, text, at: Date.now() }); save();
     }
-    return send(res, 200, { items: v.comments.map(c => ({ id: c.id, name: nick(c.uid), text: c.text, can: admin || c.uid === uid, uid: admin ? c.uid : undefined })) });
+    return send(res, 200, { total: v.peaches || 0, items: v.comments.map(c => ({ id: c.id, name: nick(c.uid), text: c.text, peach: c.peach, can: admin || (!c.peach && c.uid === uid), uid: admin ? c.uid : undefined })) });
   }
   if (!post) return send(res, 404, {});
   if (action === 'like') { const i = v.likes.indexOf(uid); i < 0 ? v.likes.push(uid) : v.likes.splice(i, 1); save(); return send(res, 200, { liked: i < 0, likes: v.likes.length }); }
@@ -573,6 +605,7 @@ async function handleApi(req, res, url) {
     if (!find(v.id)) return send(res, 404, { error: 'Ролик недоступен' });
     if (balance(uid) < n) return send(res, 402, { error: 'Не хватает персиков' });
     addPeaches(uid, -n); addPeaches(v.owner, n); v.peaches = (v.peaches || 0) + n;
+    v.comments.push({ id: crypto.randomUUID().slice(0, 8), uid, text: '', peach: n, at: Date.now() }); // подарок виден в комментариях
     await flush();
     if (!db.banned[v.owner] && !isAdmin(v.owner)) say(v.owner, notes(v.owner).gift(n, v.title));
     return send(res, 200, { balance: balance(uid), peaches: v.peaches });
@@ -581,6 +614,11 @@ async function handleApi(req, res, url) {
     v.saves ||= {};
     if (v.saves[uid]) delete v.saves[uid]; else v.saves[uid] = Date.now();
     save(); return send(res, 200, { saved: !!v.saves[uid] });
+  }
+  if (action === 'broken') { // телефон не смог показать видео: причина видна в логах Render
+    const why = String((await json(req)).why || '').slice(0, 200);
+    console.warn('video broken:', v.id, v.file, why, '|', String(req.headers['user-agent'] || '').slice(0, 160));
+    return send(res, 200, {});
   }
   if (action === 'view') { v.views++; history(uid, v.id)[1] = Date.now(); save(); return send(res, 200, {}); }
   if (action === 'watch') {
