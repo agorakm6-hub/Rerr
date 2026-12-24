@@ -24,15 +24,18 @@ async function sql(statements) {
   return out;
 }
 const DB = path.join(DATA, 'db.json'), saved = new Map();
-const empty = () => ({ adults: {}, banned: {}, lang: {}, users: {}, videos: [] });
-const rows = db => new Map([...['adults', 'banned', 'lang', 'users'].map(k => [k, JSON.stringify(db[k])]), ...db.videos.map(v => ['v:' + v.id, JSON.stringify(v)])]);
+const empty = () => ({ adults: {}, banned: {}, lang: {}, users: {}, ups: {}, hist: {}, ads: [], bal: {}, pays: {}, refs: {}, videos: [] });
+const rows = db => new Map([...['adults', 'banned', 'lang', 'users', 'ups', 'ads', 'bal', 'pays', 'refs'].map(k => [k, JSON.stringify(db[k])]), ...db.videos.map(v => ['v:' + v.id, JSON.stringify(v)]),
+  ...Object.entries(db.hist).map(([uid, h]) => ['h:' + uid, JSON.stringify(h)])]); // история просмотров: строка на человека
 async function load() {
   if (!TURSO) return { ...empty(), ...(fs.existsSync(DB) ? JSON.parse(fs.readFileSync(DB)) : {}) };
   const [, res] = await sql([['CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)'], ['SELECT k, v FROM kv']]);
   const db = empty();
   for (const [k, v] of res.response.result.rows) {
     saved.set(k.value, v.value);
-    if (k.value.startsWith('v:')) db.videos.push(JSON.parse(v.value)); else db[k.value] = JSON.parse(v.value);
+    if (k.value.startsWith('v:')) db.videos.push(JSON.parse(v.value));
+    else if (k.value.startsWith('h:')) db.hist[k.value.slice(2)] = JSON.parse(v.value);
+    else db[k.value] = JSON.parse(v.value);
   }
   db.videos.sort((a, b) => a.at - b.at);
   return db;

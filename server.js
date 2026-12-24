@@ -2,6 +2,7 @@
 const http = require('http'), https = require('https'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { spawn } = require('child_process');
 const zlib = require('zlib');
+const TERMS = require('./public/terms');
 try { process.loadEnvFile(path.join(__dirname, '.env')); } catch {}
 const BOT_TOKEN = process.env.BOT_TOKEN || '';
 const PORT = process.env.PORT || 10000;
@@ -97,9 +98,17 @@ async function sendReport(v, by, reason) {
 
 async function onUpdate(u) {
   const m = u.message, q = u.callback_query;
-  const from = (m || q)?.from;
+  if (m?.successful_payment) return paid(m.successful_payment); // оплата зачисляется даже забаненному, но молча
+  const pre = u.pre_checkout_query;
+  const from = (m || q || pre)?.from;
   if (!from || db.banned[from.id]) return; // забаненным бот не отвечает вообще
-  if ((q || m.chat.type === 'private') && !db.users[from.id]) { db.users[from.id] = 1; save(); }
+  if (pre) {
+    const order = parseOrder(pre), ok = order?.uid === String(from.id);
+    return api('answerPreCheckoutQuery', { pre_checkout_query_id: pre.id, ok, ...(!ok && { error_message: 'Invoice error' }) });
+  }
+  const isNew = !db.users[from.id] && !db.lang[from.id] && !db.adults[from.id];
+  // дата первого появления нужна для лимита новичков; 1 — был в боте ещё до этого учёта
+  if ((q || m.chat.type === 'private') && !db.users[from.id]) { db.users[from.id] = isNew ? Date.now() : 1; save(); }
   if (m?.chat.type === 'private') {
     const [cmd, arg] = (m.text || '').split(/\s+/);
     if (isAdmin(m.from.id) && /^\d+$/.test(arg || '')) {
@@ -107,24 +116,39 @@ async function onUpdate(u) {
       if (cmd === '/unban') { delete db.banned[arg]; save(); return say(m.chat.id, 'Разбанен ' + arg); }
     }
     if (isAdmin(m.from.id)) {
+      if (cmd === '/add') { adDraft = true; draft = null; return say(m.chat.id, 'Пришлите видео или картинку до 20 МБ. Подпись покажется на рекламе, а ссылка или @username из неё станет кнопкой. Отмена: /cancel'); }
+      if (cmd === '/delete') return listAds(m.chat.id);
+      if (adDraft && pickMedia(m)) { adDraft = false; queue = queue.then(() => addAd(m.chat.id, m)).catch(e => console.error(e)); return; }
       if (cmd === '/send') {
+        adDraft = false;
         if (mailing) return say(m.chat.id, 'Предыдущая рассылка ещё идёт.');
         draft = {};
         return say(m.chat.id, 'Пришлите сообщение для рассылки: текст, фото или видео. Отмена: /cancel');
       }
-      if (cmd === '/cancel') { draft = null; return say(m.chat.id, 'Рассылка отменена.'); }
+      if (cmd === '/cancel') { draft = null; adDraft = false; return say(m.chat.id, 'Отменено.'); }
       if (draft && !draft.id && !cmd.startsWith('/')) {
         draft.id = m.message_id;
         return say(m.chat.id, `Отправить это сообщение? Получателей: ${audience().length}`, { reply_parameters: { message_id: m.message_id },
           reply_markup: { inline_keyboard: [[{ text: '✅ Отправить', callback_data: 'bc:yes:' + m.message_id }, { text: '✖️ Отмена', callback_data: 'bc:no:' + m.message_id }]] } });
       }
     }
+    if (cmd === '/terms') return sendTerms(m.chat.id, db.lang[m.from.id] || String(m.from.language_code).slice(0, 2));
+    if (cmd === '/paysupport') return say(m.chat.id, 'Вопросы по оплате · Payment support: @kurihama'); // Telegram требует эту команду у ботов с оплатой
     if (cmd !== '/start') return;
-    return say(m.chat.id, 'Выберите язык · Choose a language · Оберіть мову · Alege limba', { reply_markup: { inline_keyboard: [
-      [{ text: '🇷🇺 Русский', callback_data: 'lang:ru' }], [{ text: '🇬🇧 English', callback_data: 'lang:en' }], [{ text: '🇺🇦 Українська', callback_data: 'lang:uk' }], [{ text: '🇷🇴 Română', callback_data: 'lang:ro' }]] } });
+    if (isNew) referral(m.from.id, arg);
+    if (T[db.lang[m.from.id]]) return askAge(m.chat.id, db.lang[m.from.id]); // язык уже выбран
+    return askLang(m.chat.id);
   }
   if (!q?.data) return;
   const [kind, value, ref] = q.data.split(':'), answer = text => api('answerCallbackQuery', { callback_query_id: q.id, text });
+  if (kind === 'addel') {
+    if (!isAdmin(q.from.id)) return answer('Нет доступа');
+    const i = db.ads.findIndex(a => a.id === value);
+    if (i < 0) return answer('Уже удалена');
+    const [ad] = db.ads.splice(i, 1); dropFiles(ad); save();
+    await answer('Реклама убрана');
+    return q.message && api('editMessageText', { chat_id: q.message.chat.id, message_id: q.message.message_id, text: '🗑 Реклама убрана.' });
+  }
   if (kind === 'bc') {
     if (!isAdmin(q.from.id) || !q.message) return answer('Нет доступа');
     if (!draft || String(draft.id) !== ref || mailing) return answer('Кнопка устарела, начните с /send');
@@ -148,10 +172,12 @@ async function onUpdate(u) {
   await answer();
   if (!q.message) return;
   const chat = q.message.chat.id, drop = () => api('deleteMessage', { chat_id: chat, message_id: q.message.message_id });
-  if (kind === 'lang' && T[value]) {
+  if (kind === 'lang' && value === 'pick') { await drop(); await askLang(chat); }
+  else if (kind === 'lang' && T[value]) {
     db.lang[q.from.id] = value; save();
+    setCommands(value, { scope: { type: 'chat', chat_id: chat } });
     await drop();
-    await sendEmoji(chat, EMOJI.ask, ' ' + T[value].ask, { reply_markup: { inline_keyboard: [[{ text: T[value].yes, callback_data: 'age:yes' }], [{ text: T[value].no, callback_data: 'age:no' }]] } });
+    await askAge(chat, value);
   } else if (kind === 'age') {
     const t = T[db.lang[q.from.id]] || T.ru;
     await drop();
@@ -160,6 +186,71 @@ async function onUpdate(u) {
     await sendEmoji(chat, EMOJI.done);
     await say(chat, t.enter, { reply_markup: { inline_keyboard: [[{ text: t.open, web_app: { url: `${EXTERNAL_URL}/?lang=${db.lang[q.from.id] || 'ru'}` } }]] } });
   }
+}
+
+// ====== МЕНЮ КОМАНД И ПРАВИЛА ======
+const COMMANDS = { ru: ['Запустить', 'Условия использования'], en: ['Start', 'Terms of use'], uk: ['Запустити', 'Умови користування'], ro: ['Pornește', 'Termeni de utilizare'] };
+const setCommands = (lang, extra = {}) => api('setMyCommands', { commands: ['start', 'terms'].map((command, i) => ({ command, description: COMMANDS[lang][i] })), ...extra });
+async function setMenu() {
+  await setCommands('ru');
+  for (const l of Object.keys(COMMANDS)) await setCommands(l, { language_code: l });
+  await api('setChatMenuButton', { menu_button: { type: 'commands' } });
+}
+const askLang = chat_id => say(chat_id, 'Выберите язык · Choose a language · Оберіть мову · Alege limba', { reply_markup: { inline_keyboard: [
+  [{ text: '🇷🇺 Русский', callback_data: 'lang:ru' }], [{ text: '🇬🇧 English', callback_data: 'lang:en' }], [{ text: '🇺🇦 Українська', callback_data: 'lang:uk' }], [{ text: '🇷🇴 Română', callback_data: 'lang:ro' }]] } });
+const askAge = (chat_id, lang) => sendEmoji(chat_id, EMOJI.ask, ' ' + T[lang].ask, { reply_markup: { inline_keyboard: [
+  [{ text: T[lang].yes, callback_data: 'age:yes' }], [{ text: T[lang].no, callback_data: 'age:no' }], [{ text: '🌐', callback_data: 'lang:pick' }]] } });
+function sendTerms(chat_id, lang) {
+  const t = TERMS[lang] || TERMS.ru;
+  const rules = [1, 2, 3, 4, 5, 6, 7].map(i => `<b>${t[`r${i}t`]}</b>\n${t[`r${i}`]}`);
+  return say(chat_id, [`<b>${t.tosTitle}</b>`, t.tosIntro, ...rules].join('\n\n'), { parse_mode: 'HTML' });
+}
+
+// ====== ПЕРСИКИ (1 персик = 1 Telegram Star) ======
+const ADMIN_PEACHES = 67, REF_BONUS = 5, MAX_PEACHES = 10000;
+const balance = uid => isAdmin(uid) ? ADMIN_PEACHES : db.bal[uid] || 0; // у админа тестовые, не кончаются
+const addPeaches = (uid, n) => { if (!isAdmin(uid)) db.bal[uid] = (db.bal[uid] || 0) + n; };
+const validAmount = n => Number.isInteger(n) && n >= 1 && n <= MAX_PEACHES;
+let botName = '';
+const loadBotName = async () => botName ||= (await api('getMe', {})).result?.username || '';
+const NOTE = {
+  ru: { ref: n => `🍑 Ваш друг открыл бота. Вам +${n} персиков.`, gift: (n, title) => `🍑 Вам отправили ${n} персиков за ролик «${title}».`, paid: n => `🍑 Баланс пополнен на ${n} персиков.` },
+  en: { ref: n => `🍑 Your friend opened the bot. You get +${n} peaches.`, gift: (n, title) => `🍑 You received ${n} peaches for “${title}”.`, paid: n => `🍑 ${n} peaches added to your balance.` },
+  uk: { ref: n => `🍑 Ваш друг відкрив бота. Вам +${n} персиків.`, gift: (n, title) => `🍑 Вам надіслали ${n} персиків за ролик «${title}».`, paid: n => `🍑 Баланс поповнено на ${n} персиків.` },
+  ro: { ref: n => `🍑 Prietenul tău a deschis botul. Primești +${n} piersici.`, gift: (n, title) => `🍑 Ai primit ${n} piersici pentru „${title}”.`, paid: n => `🍑 Ai adăugat ${n} piersici în cont.` }
+};
+const notes = uid => NOTE[db.lang[uid]] || NOTE.ru;
+// друг считается новым, только если раньше не открывал бота
+function referral(newId, arg) {
+  const by = /^ref_(\d+)$/.exec(arg || '')?.[1];
+  if (!by || by === String(newId) || db.refs[newId] || db.banned[by] || !(db.users[by] || db.adults[by])) return;
+  db.refs[newId] = by; addPeaches(by, REF_BONUS); save();
+  if (!isAdmin(by)) say(by, notes(by).ref(REF_BONUS));
+}
+// payload счёта: peach:<кто платит>:<сколько>
+function parseOrder(p) {
+  const x = /^peach:(\d+):(\d+)$/.exec(p?.invoice_payload || '');
+  return x && p.currency === 'XTR' && p.total_amount === Number(x[2]) && validAmount(Number(x[2])) ? { uid: x[1], n: Number(x[2]) } : null;
+}
+async function paid(payment) {
+  const order = parseOrder(payment), charge = payment.telegram_payment_charge_id;
+  if (!order) return console.error('payment: непонятный счёт', charge);
+  const fresh = !db.pays[charge];
+  if (fresh) { // повтор от Telegram второй раз не зачисляем
+    db.pays[charge] = { uid: order.uid, n: order.n, at: Date.now() };
+    db.bal[order.uid] = (db.bal[order.uid] || 0) + order.n;
+  }
+  await store.persist(db); // деньги пишем сразу; ошибка вернёт 500, и Telegram пришлёт платёж снова
+  if (fresh && !db.banned[order.uid]) say(order.uid, notes(order.uid).paid(order.n));
+}
+
+// ====== ЛИМИТ ЗАГРУЗОК ======
+const DAY = 864e5;
+function quota(uid) {
+  if (isAdmin(uid)) return { limit: null, left: null };
+  const limit = Date.now() - (db.users[uid] || 0) < 3 * DAY ? 5 : 10; // первые 3 дня по 5
+  const used = (db.ups[uid] || []).filter(at => Date.now() - at < DAY).length; // за последние 24 часа; удаление ролика лимит не возвращает
+  return { limit, left: Math.max(0, limit - used) };
 }
 
 // ====== РАССЫЛКА ======
@@ -196,6 +287,14 @@ const probe = async file => {
   const d = /Duration: (\d+):(\d+):([\d.]+)/.exec(log);
   return { sec: d ? d[1] * 3600 + d[2] * 60 + +d[3] : 0, video: /Video: (\w+)[^\n]*/.exec(log), audio: /Audio: (\w+)/.exec(log) };
 };
+// h264/aac только перепаковываем (быстро), остальное перекодируем
+function encodeVideo(src, info, dest) {
+  const heavy = fs.statSync(src).size * 8 / info.sec > Number(process.env.TRANSCODE_OVER_MBPS || 6) * 1e6; // тяжёлое сжимаем, чтобы экономить место
+  const copy = !heavy && info.video[1] === 'h264' && /yuv420p/.test(info.video[0]) && (!info.audio || info.audio[1] === 'aac');
+  return run(['-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0?', ...(copy ? ['-c', 'copy']
+    : ['-c:v', 'libx264', '-preset', 'superfast', '-crf', '24', '-pix_fmt', 'yuv420p', '-vf', "scale='if(gt(iw,ih),min(1280,iw),-2)':'if(gt(iw,ih),-2,min(1280,ih))'", '-c:a', 'aac', '-threads', '2']),
+    '-map_metadata', '-1', '-movflags', '+faststart', dest]);
+}
 async function processUpload(u) {
   const v = find(u.id); if (!v) return;
   const src = path.join(TMP, u.id), out = f => path.join(TMP, 'out-' + f);
@@ -210,12 +309,7 @@ async function processUpload(u) {
       if (!info.sec || info.sec > MAX_SEC + 1) throw new Error('Видео длиннее 3 минут');
       v.sec = Math.round(info.sec); v.short = true;
       v.file = v.id + '.mp4';
-      // h264/aac только перепаковываем (быстро), остальное перекодируем
-      const heavy = fs.statSync(src).size * 8 / info.sec > Number(process.env.TRANSCODE_OVER_MBPS || 6) * 1e6; // тяжёлое сжимаем, чтобы экономить место
-      const copy = !heavy && info.video[1] === 'h264' && /yuv420p/.test(info.video[0]) && (!info.audio || info.audio[1] === 'aac');
-      await run(['-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0?', ...(copy ? ['-c', 'copy']
-        : ['-c:v', 'libx264', '-preset', 'superfast', '-crf', '24', '-pix_fmt', 'yuv420p', '-vf', "scale='if(gt(iw,ih),min(1280,iw),-2)':'if(gt(iw,ih),-2,min(1280,ih))'", '-c:a', 'aac', '-threads', '2']),
-        '-map_metadata', '-1', '-movflags', '+faststart', out(v.file)]);
+      await encodeVideo(src, info, out(v.file));
       v.thumb = v.id + '.jpg';
       await run(['-y', '-ss', String(Math.min(1, info.sec / 2)), '-i', out(v.file), '-frames:v', '1', '-vf', 'scale=480:-2', out(v.thumb)]);
     }
@@ -233,6 +327,104 @@ async function processUpload(u) {
 }
 let queue = Promise.resolve(); // по одному, чтобы не забить память
 const enqueue = u => { queue = queue.then(() => processUpload(u)).catch(e => console.error(e)); };
+
+// ====== УМНАЯ ЛЕНТА ======
+// db.hist[uid][videoId] = [доля досмотра или null, когда смотрел]
+const HIST_MAX = 500, PAGE = 10;
+function history(uid, id) {
+  const h = db.hist[uid] ||= {};
+  if (!h[id]) {
+    const keys = Object.keys(h);
+    if (keys.length >= HIST_MAX) delete h[keys.reduce((a, b) => (h[a][1] < h[b][1] ? a : b))];
+    h[id] = [null, Date.now()];
+  }
+  return h[id];
+}
+const traits = v => ['a:' + v.owner, ...String(v.tags || '').toLowerCase().split(/[\s,#]+/).filter(Boolean).map(t => 't:' + t)];
+// вкус: какие авторы и теги человек лайкает и досматривает, а какие пролистывает
+function taste(uid) {
+  const h = db.hist[uid] || {}, sum = new Map();
+  for (const v of db.videos) {
+    const part = h[v.id]?.[0];
+    const w = v.likes.includes(uid) || v.saves?.[uid] ? 1 : part >= 0.8 ? 0.5 : part != null && part < 0.25 ? -0.5 : 0;
+    if (w) for (const k of traits(v)) sum.set(k, (sum.get(k) || 0) + w);
+  }
+  return sum;
+}
+function score(v, liking) {
+  const plays = v.plays || 0;
+  const finish = ((v.watch || 0) + 1.5) / (plays + 3);                 // средний досмотр, 0.5 пока данных мало
+  const liked = Math.min(1, (v.likes.length + 1) / (v.views + 10) * 4); // доля лайков
+  const fresh = Math.exp(-(Date.now() - v.at) / (72 * 3600e3));
+  const own = traits(v).reduce((s, k) => s + (liking.get(k) || 0), 0);
+  return finish + liked * 0.6 + fresh * 0.5 + Math.tanh(own / 3) * 0.8
+    + (plays < 10 ? 0.3 : 0)    // новым роликам даём показаться
+    + Math.random() * 0.15;     // чтобы лента не была каждый раз одинаковой
+}
+function feed(uid, exclude) {
+  const h = db.hist[uid] || {}, liking = taste(uid);
+  const pool = db.videos.filter(v => v.ready && !v.hidden && v.kind === 'video' && !exclude.has(v.id))
+    .map(v => ({ v, seen: h[v.id]?.[1] || 0, s: score(v, liking) }))
+    // сначала непросмотренные по очкам, потом просмотренные: давние раньше
+    .sort((a, b) => !!a.seen - !!b.seen || (a.seen ? a.seen - b.seen : b.s - a.s));
+  const page = [];
+  let last;
+  while (page.length < PAGE && pool.length) { // не ставим одного автора подряд, если есть другой того же разряда
+    let i = pool.findIndex(x => x.v.owner !== last && !x.seen === !pool[0].seen);
+    const [x] = pool.splice(Math.max(i, 0), 1);
+    page.push(x.v); last = x.v.owner;
+  }
+  return { items: page, more: pool.length > 0 };
+}
+
+// ====== РЕКЛАМА ======
+const AD_EVERY = Number(process.env.AD_EVERY) || 12; // реклама после стольких роликов
+const BOT_FILE_MAX = 20 * 1048576; // больше Bot API боту скачать не даёт
+let adDraft = false;
+const pickMedia = m => m.video || m.animation || (m.photo && { ...m.photo.at(-1), mime_type: 'image/jpeg' })
+  || (/^(video|image)\//.test(m.document?.mime_type) ? m.document : null);
+// ссылка из подписи: http(s), t.me или @username
+function adLink(text) {
+  const x = /(https?:\/\/\S+|t\.me\/\S+|@[A-Za-z]\w{3,})/.exec(text)?.[1];
+  return !x ? '' : x[0] === '@' ? 'https://t.me/' + x.slice(1) : x.startsWith('t.me') ? 'https://' + x : x;
+}
+async function addAd(chat, m) {
+  const media = pickMedia(m), kind = String(media.mime_type || 'video/mp4').startsWith('image/') ? 'photo' : 'video';
+  if (media.file_size > BOT_FILE_MAX) return say(chat, 'Файл больше 20 МБ, Telegram не даёт боту его скачать. Сожмите и пришлите снова: /add');
+  const id = 'ad-' + crypto.randomUUID().slice(0, 8), src = path.join(TMP, id), out = f => path.join(TMP, 'out-' + f);
+  const ad = { id, kind, file: id + (kind === 'photo' ? '.jpg' : '.mp4'), text: String(m.caption || '').slice(0, 300), url: adLink(m.caption || ''), views: 0, at: Date.now() };
+  try {
+    await say(chat, 'Обрабатываю рекламу…');
+    const info = await api('getFile', { file_id: media.file_id });
+    if (!info.ok) throw new Error('getFile');
+    const r = await fetch(`https://api.telegram.org/file/bot${BOT_TOKEN}/${info.result.file_path}`);
+    if (!r.ok) throw new Error('download ' + r.status);
+    fs.writeFileSync(src, Buffer.from(await r.arrayBuffer()));
+    const meta = await probe(src);
+    if (!meta.video) throw new Error('не фото и не видео');
+    if (kind === 'photo') {
+      await run(['-y', '-i', src, '-frames:v', '1', '-vf', "scale='min(1600,iw)':-2", '-map_metadata', '-1', out(ad.file)]);
+      ad.thumb = ad.file;
+    } else {
+      await encodeVideo(src, meta, out(ad.file));
+      ad.thumb = id + '.jpg';
+      await run(['-y', '-i', out(ad.file), '-frames:v', '1', '-vf', 'scale=480:-2', out(ad.thumb)]);
+    }
+    for (const f of filesOf(ad)) await store.put(f, out(f));
+    db.ads.push(ad); save();
+    await say(chat, `✅ Реклама добавлена. Всего: ${db.ads.length}. Показывается после каждых ${AD_EVERY} роликов.\nСсылка: ${ad.url || 'нет'}\nУбрать: /delete`);
+  } catch (e) {
+    console.error('ad:', e.message);
+    await say(chat, 'Не получилось добавить рекламу. Попробуйте ещё раз: /add');
+  } finally { for (const f of [src, ...filesOf(ad).map(out)]) fs.rmSync(f, { force: true }); }
+}
+async function listAds(chat) {
+  if (!db.ads.length) return say(chat, 'Рекламы сейчас нет.');
+  for (const [i, ad] of db.ads.entries())
+    await say(chat, `${i + 1}. ${ad.kind === 'photo' ? 'Картинка' : 'Видео'}: ${ad.text || 'без подписи'}\nПоказов: ${ad.views}`,
+      { reply_markup: { inline_keyboard: [[{ text: '🗑 Убрать эту рекламу', callback_data: 'addel:' + ad.id }]] } });
+}
+const adView = ad => ({ id: ad.id, kind: ad.kind, text: ad.text, url: ad.url, src: fileUrl(ad.file), thumb: fileUrl(ad.thumb) });
 
 // ====== HTTP ======
 const send = (res, code, obj) => { if (res.headersSent) return; res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
@@ -254,7 +446,7 @@ async function readBody(req, max) {
 // в B2 файл отдаётся напрямую по подписанной ссылке, локально через /media
 const fileUrl = (file, ms, absolute) => store.remote ? store.link(file, Math.min(Math.round((ms || 432e5) / 1000), 604800)) : (absolute ? EXTERNAL_URL + '/' : '') + signed(file, ms);
 const json = async req => JSON.parse((await readBody(req, 16000)).toString() || '{}');
-const TYPES = { '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+const TYPES = { '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png' };
 function media(req, res, url) {
   const file = path.basename(url.pathname), e = url.searchParams.get('e'), full = path.join(MEDIA, file);
   if (url.searchParams.get('s') !== sign(file, e) || Date.now() > Number(e) || !fs.existsSync(full)) return send(res, 403, {});
@@ -273,7 +465,7 @@ setInterval(() => { for (const [id, u] of uploads) if (Date.now() - u.at > 6 * 3
 
 const nick = uid => 'Гость ' + (hmac(BOT_TOKEN, 'nick' + uid).readUInt32BE() % 9000 + 1000);
 const view = (v, uid) => ({ id: v.id, kind: v.kind, title: v.title, desc: v.desc, tags: v.tags, sec: v.sec, short: v.short, views: v.views,
-  likes: v.likes.length, liked: v.likes.includes(uid), comments: v.comments.length, mine: v.owner === uid,
+  likes: v.likes.length, peaches: v.peaches || 0, liked: v.likes.includes(uid), saved: !!v.saves?.[uid], comments: v.comments.length, mine: v.owner === uid,
   src: fileUrl(v.file), thumb: fileUrl(v.thumb) });
 
 async function handleApi(req, res, url) {
@@ -283,11 +475,26 @@ async function handleApi(req, res, url) {
   const uid = user.id, admin = isAdmin(uid), post = req.method === 'POST';
   const [, , root, id, action, sub] = url.pathname.split('/');
 
-  if (root === 'me') return send(res, 200, { lang: db.lang[uid] || null });
-  if (root === 'feed') {
-    const off = Number(url.searchParams.get('offset')) || 0;
-    const list = db.videos.filter(v => v.ready && !v.hidden && v.kind === 'video').reverse();
-    return send(res, 200, { admin, items: list.slice(off, off + 20).map(v => view(v, uid)), more: list.length > off + 20 });
+  if (root === 'me') return send(res, 200, { lang: db.lang[uid] || null, ...quota(uid) });
+  if (root === 'wallet') {
+    const name = await loadBotName();
+    return send(res, 200, { balance: balance(uid), bonus: REF_BONUS, invited: Object.values(db.refs).filter(by => by === String(uid)).length,
+      link: name ? `https://t.me/${name}?start=ref_${uid}` : '' });
+  }
+  if (root === 'buy' && post) {
+    const n = Number((await json(req)).amount);
+    if (!validAmount(n)) return send(res, 400, { error: 'Неверная сумма' });
+    const r = await api('createInvoiceLink', { title: `${n} 🍑`, description: `RedPeach: ${n} персиков`, payload: `peach:${uid}:${n}`, provider_token: '', currency: 'XTR', prices: [{ label: `${n} 🍑`, amount: n }] });
+    return r.ok ? send(res, 200, { url: r.result }) : send(res, 502, { error: 'Не удалось создать счёт' });
+  }
+  if (root === 'feed' && post) {
+    const { exclude, saved } = JSON.parse((await readBody(req, 200000)).toString() || '{}'); // то, что уже в ленте
+    if (saved) { // избранное: новое сверху
+      const list = db.videos.filter(v => v.ready && !v.hidden && v.saves?.[uid]).sort((a, b) => b.saves[uid] - a.saves[uid]);
+      return send(res, 200, { admin, items: list.map(v => view(v, uid)), more: false });
+    }
+    const r = feed(uid, new Set(Array.isArray(exclude) ? exclude : []));
+    return send(res, 200, { admin, items: r.items.map(v => view(v, uid)), more: r.more, ads: db.ads.map(adView), every: AD_EVERY });
   }
   if (root === 'upload' && post && !id) {
     const b = await json(req), size = Number(b.size), title = String(b.title || '').trim().slice(0, 100);
@@ -295,6 +502,8 @@ async function handleApi(req, res, url) {
     if (!kind || !title || !(size > 0)) return send(res, 400, { error: 'Нужны название и видео' });
     if (!b.consent) return send(res, 400, { error: 'Подтвердите возраст и согласие участников' });
     if (size > MAX_FILE) return send(res, 413, { error: 'Файл слишком большой' });
+    const q = quota(uid);
+    if (q.left === 0) return send(res, 429, { error: 'limit', limit: q.limit });
     if ([...uploads.values()].filter(u => u.owner === uid).length >= 3) for (const [k, u] of uploads) if (u.owner === uid && !u.busy) dropUpload(k);
     const disk = fs.statfsSync(TMP);
     if (disk.bavail * disk.bsize < size * 2 + 200e6) return send(res, 507, { error: 'На сервере нет места' });
@@ -324,11 +533,19 @@ async function handleApi(req, res, url) {
     }
     if (post && action === 'done') {
       if (u.got !== u.size) return send(res, 409, { got: u.got });
+      const q = quota(uid); // повторно: могли начать несколько загрузок сразу
+      if (q.left === 0) { dropUpload(id); return send(res, 429, { error: 'limit', limit: q.limit }); }
+      db.ups[uid] = [...(db.ups[uid] || []).filter(at => Date.now() - at < DAY), Date.now()];
       uploads.delete(id);
       db.videos.push({ id, owner: uid, ...u.meta, ready: false, hidden: false, views: 0, likes: [], comments: [], at: Date.now() });
       save(); enqueue(u);
       return send(res, 200, {});
     }
+  }
+  if (root === 'ad' && post && action === 'view') {
+    const ad = db.ads.find(a => a.id === id);
+    if (ad) { ad.views++; save(); }
+    return send(res, 200, {});
   }
   if (root === 'ban' && post && admin) return send(res, ban(id) ? 200 : 400, {});
 
@@ -349,7 +566,32 @@ async function handleApi(req, res, url) {
   }
   if (!post) return send(res, 404, {});
   if (action === 'like') { const i = v.likes.indexOf(uid); i < 0 ? v.likes.push(uid) : v.likes.splice(i, 1); save(); return send(res, 200, { liked: i < 0, likes: v.likes.length }); }
-  if (action === 'view') { v.views++; save(); return send(res, 200, {}); }
+  if (action === 'donate') {
+    const n = Number((await json(req)).amount);
+    if (!validAmount(n)) return send(res, 400, { error: 'Неверная сумма' });
+    if (v.owner === uid) return send(res, 400, { error: 'Нельзя отправить самому себе' });
+    if (!find(v.id)) return send(res, 404, { error: 'Ролик недоступен' });
+    if (balance(uid) < n) return send(res, 402, { error: 'Не хватает персиков' });
+    addPeaches(uid, -n); addPeaches(v.owner, n); v.peaches = (v.peaches || 0) + n;
+    await flush();
+    if (!db.banned[v.owner] && !isAdmin(v.owner)) say(v.owner, notes(v.owner).gift(n, v.title));
+    return send(res, 200, { balance: balance(uid), peaches: v.peaches });
+  }
+  if (action === 'save') {
+    v.saves ||= {};
+    if (v.saves[uid]) delete v.saves[uid]; else v.saves[uid] = Date.now();
+    save(); return send(res, 200, { saved: !!v.saves[uid] });
+  }
+  if (action === 'view') { v.views++; history(uid, v.id)[1] = Date.now(); save(); return send(res, 200, {}); }
+  if (action === 'watch') {
+    const part = Number((await json(req)).part);
+    if (!(part >= 0)) return send(res, 400, {});
+    const h = history(uid, v.id), p = Math.round(Math.min(part, 2) * 100) / 100;
+    // в статистику ролика идёт только первый просмотр человека, чтобы её нельзя было накрутить повторами
+    if (h[0] === null) { v.plays = (v.plays || 0) + 1; v.watch = (v.watch || 0) + Math.min(p, 1); }
+    h[0] = Math.max(h[0] || 0, p); h[1] = Date.now(); save();
+    return send(res, 200, {});
+  }
   if (action === 'report') {
     const reason = String((await json(req)).reason || '').trim().slice(0, 500);
     if (!reason) return send(res, 400, { error: 'Опишите причину жалобы' });
@@ -366,13 +608,17 @@ const server = http.createServer((req, res) => {
   const fail = e => { console.error(e.message); send(res, e.code === 413 ? 413 : 500, { error: 'Ошибка сервера' }); };
   if (req.method === 'POST' && req.url === WEBHOOK_PATH) {
     if (req.headers['x-telegram-bot-api-secret-token'] !== WEBHOOK_SECRET) { send(res, 401, { ok: false }); return req.destroy(); }
-    return readBody(req, 2 * 1048576).then(b => { send(res, 200, { ok: true }); return onUpdate(JSON.parse(b)); }).catch(fail);
+    return readBody(req, 2 * 1048576).then(async b => {
+      const update = JSON.parse(b);
+      if (update.message?.successful_payment) { await onUpdate(update); return send(res, 200, { ok: true }); } // отвечаем только после записи
+      send(res, 200, { ok: true }); return onUpdate(update);
+    }).catch(fail);
   }
   if (url.pathname === '/health') return send(res, 200, { status: 'ok', uptime: process.uptime() });
   if (url.pathname.startsWith('/api/')) return handleApi(req, res, url).catch(fail);
   if (url.pathname.startsWith('/media/')) return media(req, res, url);
   const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-  if (!['index.html', 'app.js'].includes(name)) return send(res, 404, {});
+  if (!['index.html', 'app.js', 'terms.js', 'peach.png'].includes(name)) return send(res, 404, {});
   const gzip = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
   res.writeHead(200, { 'content-type': TYPES[path.extname(name)], 'cache-control': 'no-cache', ...(gzip && { 'content-encoding': 'gzip' }) });
   const file = fs.createReadStream(path.join(__dirname, 'public', name));
@@ -385,7 +631,9 @@ const start = async () => {
   server.listen(PORT, async () => {
   console.log(`✅ Сервер на порту ${PORT}`);
   await loadEmoji();
-  const r = await api('setWebhook', { url: EXTERNAL_URL + WEBHOOK_PATH, secret_token: WEBHOOK_SECRET, allowed_updates: ['message', 'callback_query'] });
+  await setMenu();
+  await loadBotName();
+  const r = await api('setWebhook', { url: EXTERNAL_URL + WEBHOOK_PATH, secret_token: WEBHOOK_SECRET, allowed_updates: ['message', 'callback_query', 'pre_checkout_query'] });
   if (r.ok) console.log('✅ Webhook установлен');
   keepAliveLoop(); heartbeatLoop();
   });
