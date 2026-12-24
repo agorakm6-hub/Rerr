@@ -1,0 +1,4 @@
+{ "name": "redpeach", "version": "1.0.0", "private": true, "main": "server.js",
+  "engines": { "node": ">=20.12" },
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "ffmpeg-static": "^5.2.0" } }
