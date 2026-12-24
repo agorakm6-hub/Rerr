@@ -1,6 +1,7 @@
 // RedPeach: бот (webhook) + API мини-аппа
 const http = require('http'), https = require('https'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { spawn } = require('child_process');
+const zlib = require('zlib');
 try { process.loadEnvFile(path.join(__dirname, '.env')); } catch {}
 const BOT_TOKEN = process.env.BOT_TOKEN || '';
 const PORT = process.env.PORT || 10000;
@@ -33,9 +34,10 @@ const api = (method, body) => fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${
 const say = (chat_id, text, extra = {}) => api('sendMessage', { chat_id, text, link_preview_options: { is_disabled: true }, ...extra });
 
 const T = {
-  ru: { ask: 'Вам есть 18 лет?', yes: 'Да, войти', no: 'Нет, выйти', enter: 'Вход в RedPeach', open: 'Открыть RedPeach', bye: 'Доступ закрыт. Раздел только для совершеннолетних.' },
-  en: { ask: 'Are you 18 or older?', yes: 'Yes, enter', no: 'No, leave', enter: 'Enter RedPeach', open: 'Open RedPeach', bye: 'Access denied. Adults only.' },
-  uk: { ask: 'Вам є 18 років?', yes: 'Так, увійти', no: 'Ні, вийти', enter: 'Вхід у RedPeach', open: 'Відкрити RedPeach', bye: 'Доступ закрито. Лише для повнолітніх.' }
+  ru: { ask: 'Вам есть 18 лет?', yes: 'Да, войти', no: 'Нет, выйти', enter: 'Вход в RedPeach', open: 'Открыть RedPeach', bye: 'Доступ закрыт. Раздел только для совершеннолетних.', failed: 'Не получилось опубликовать', long: 'Видео длиннее 3 минут', bad: 'Файл не похож на видео', err: 'ошибка обработки' },
+  en: { ask: 'Are you 18 or older?', yes: 'Yes, enter', no: 'No, leave', enter: 'Enter RedPeach', open: 'Open RedPeach', bye: 'Access denied. Adults only.', failed: 'Could not publish', long: 'The video is longer than 3 minutes', bad: 'This file is not a video', err: 'processing error' },
+  uk: { ask: 'Вам є 18 років?', yes: 'Так, увійти', no: 'Ні, вийти', enter: 'Вхід у RedPeach', open: 'Відкрити RedPeach', bye: 'Доступ закрито. Лише для повнолітніх.', failed: 'Не вдалося опублікувати', long: 'Відео довше за 3 хвилини', bad: 'Файл не схожий на відео', err: 'помилка обробки' },
+  ro: { ask: 'Ai cel puțin 18 ani?', yes: 'Da, intră', no: 'Nu, ieși', enter: 'Intrare în RedPeach', open: 'Deschide RedPeach', bye: 'Acces refuzat. Doar pentru adulți.', failed: 'Nu s-a putut publica', long: 'Videoclipul depășește 3 minute', bad: 'Fișierul nu este un videoclip', err: 'eroare de procesare' }
 };
 const EMOJI = { ask: { id: '5422542669584800702', alt: '🔞' }, done: { id: '5424998570539373838', alt: '🔥' } };
 async function loadEmoji() {
@@ -95,19 +97,43 @@ async function sendReport(v, by, reason) {
 
 async function onUpdate(u) {
   const m = u.message, q = u.callback_query;
+  const from = (m || q)?.from;
+  if (!from || db.banned[from.id]) return; // забаненным бот не отвечает вообще
+  if ((q || m.chat.type === 'private') && !db.users[from.id]) { db.users[from.id] = 1; save(); }
   if (m?.chat.type === 'private') {
     const [cmd, arg] = (m.text || '').split(/\s+/);
     if (isAdmin(m.from.id) && /^\d+$/.test(arg || '')) {
       if (cmd === '/ban') return say(m.chat.id, ban(arg) ? `Забанен ${arg}, его ролики удалены` : 'Админа забанить нельзя');
       if (cmd === '/unban') { delete db.banned[arg]; save(); return say(m.chat.id, 'Разбанен ' + arg); }
     }
+    if (isAdmin(m.from.id)) {
+      if (cmd === '/send') {
+        if (mailing) return say(m.chat.id, 'Предыдущая рассылка ещё идёт.');
+        draft = {};
+        return say(m.chat.id, 'Пришлите сообщение для рассылки: текст, фото или видео. Отмена: /cancel');
+      }
+      if (cmd === '/cancel') { draft = null; return say(m.chat.id, 'Рассылка отменена.'); }
+      if (draft && !draft.id && !cmd.startsWith('/')) {
+        draft.id = m.message_id;
+        return say(m.chat.id, `Отправить это сообщение? Получателей: ${audience().length}`, { reply_parameters: { message_id: m.message_id },
+          reply_markup: { inline_keyboard: [[{ text: '✅ Отправить', callback_data: 'bc:yes:' + m.message_id }, { text: '✖️ Отмена', callback_data: 'bc:no:' + m.message_id }]] } });
+      }
+    }
     if (cmd !== '/start') return;
-    if (db.banned[m.from.id]) return say(m.chat.id, '⛔ Аккаунт заблокирован.');
-    return say(m.chat.id, 'Выберите язык · Choose a language · Оберіть мову', { reply_markup: { inline_keyboard: [
-      [{ text: '🇷🇺 Русский', callback_data: 'lang:ru' }], [{ text: '🇬🇧 English', callback_data: 'lang:en' }], [{ text: '🇺🇦 Українська', callback_data: 'lang:uk' }]] } });
+    return say(m.chat.id, 'Выберите язык · Choose a language · Оберіть мову · Alege limba', { reply_markup: { inline_keyboard: [
+      [{ text: '🇷🇺 Русский', callback_data: 'lang:ru' }], [{ text: '🇬🇧 English', callback_data: 'lang:en' }], [{ text: '🇺🇦 Українська', callback_data: 'lang:uk' }], [{ text: '🇷🇴 Română', callback_data: 'lang:ro' }]] } });
   }
   if (!q?.data) return;
-  const [kind, value] = q.data.split(':'), answer = text => api('answerCallbackQuery', { callback_query_id: q.id, text });
+  const [kind, value, ref] = q.data.split(':'), answer = text => api('answerCallbackQuery', { callback_query_id: q.id, text });
+  if (kind === 'bc') {
+    if (!isAdmin(q.from.id) || !q.message) return answer('Нет доступа');
+    if (!draft || String(draft.id) !== ref || mailing) return answer('Кнопка устарела, начните с /send');
+    draft = null;
+    await answer();
+    await api('editMessageText', { chat_id: q.message.chat.id, message_id: q.message.message_id, text: value === 'yes' ? '📣 Рассылка запущена…' : 'Рассылка отменена.' });
+    if (value === 'yes') broadcast(q.message.chat.id, Number(ref)).catch(e => console.error('broadcast:', e.message));
+    return;
+  }
   if (['del', 'ban', 'keep'].includes(kind)) {
     if (!isAdmin(q.from.id)) return answer('Нет доступа');
     const v = find(value);
@@ -120,7 +146,7 @@ async function onUpdate(u) {
     return q.message && api('editMessageReplyMarkup', { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: done, callback_data: 'done:' }]] } });
   }
   await answer();
-  if (!q.message || db.banned[q.from.id]) return;
+  if (!q.message) return;
   const chat = q.message.chat.id, drop = () => api('deleteMessage', { chat_id: chat, message_id: q.message.message_id });
   if (kind === 'lang' && T[value]) {
     db.lang[q.from.id] = value; save();
@@ -132,8 +158,31 @@ async function onUpdate(u) {
     if (value !== 'yes') { delete db.adults[q.from.id]; save(); return say(chat, t.bye); }
     db.adults[q.from.id] = Date.now(); save();
     await sendEmoji(chat, EMOJI.done);
-    await say(chat, t.enter, { reply_markup: { inline_keyboard: [[{ text: t.open, web_app: { url: EXTERNAL_URL } }]] } });
+    await say(chat, t.enter, { reply_markup: { inline_keyboard: [[{ text: t.open, web_app: { url: `${EXTERNAL_URL}/?lang=${db.lang[q.from.id] || 'ru'}` } }]] } });
   }
+}
+
+// ====== РАССЫЛКА ======
+let draft = null, mailing = false; // draft: сообщение админа, которое ждёт подтверждения
+// все, кто писал боту, кроме забаненных и самого админа (lang и adults — те, кто заходил раньше)
+const audience = () => [...new Set([db.users, db.lang, db.adults].flatMap(Object.keys))].filter(id => !db.banned[id] && !isAdmin(id));
+const pause = ms => new Promise(r => setTimeout(r, ms));
+async function broadcast(from_chat_id, message_id) {
+  mailing = true;
+  let ok = 0, bad = 0;
+  try {
+    for (const chat_id of audience()) {
+      if (db.banned[chat_id]) continue; // забанили во время рассылки
+      let r = await api('copyMessage', { chat_id, from_chat_id, message_id });
+      for (let a = 0; !r.ok && r.error_code === 429 && a < 3; a++) {
+        await pause((r.parameters?.retry_after || 1) * 1000 + 500);
+        r = await api('copyMessage', { chat_id, from_chat_id, message_id });
+      }
+      r.ok ? ok++ : bad++;
+      await pause(50); // лимит Telegram около 30 сообщений в секунду
+    }
+  } finally { mailing = false; }
+  await say(from_chat_id, `📣 Рассылка закончена. Доставлено: ${ok}, не доставлено: ${bad}`);
 }
 
 // ====== ОБРАБОТКА ФАЙЛОВ ======
@@ -165,7 +214,7 @@ async function processUpload(u) {
       const heavy = fs.statSync(src).size * 8 / info.sec > Number(process.env.TRANSCODE_OVER_MBPS || 6) * 1e6; // тяжёлое сжимаем, чтобы экономить место
       const copy = !heavy && info.video[1] === 'h264' && /yuv420p/.test(info.video[0]) && (!info.audio || info.audio[1] === 'aac');
       await run(['-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0?', ...(copy ? ['-c', 'copy']
-        : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24', '-pix_fmt', 'yuv420p', '-vf', "scale='if(gt(iw,ih),min(1280,iw),-2)':'if(gt(iw,ih),-2,min(1280,ih))'", '-c:a', 'aac', '-threads', '2']),
+        : ['-c:v', 'libx264', '-preset', 'superfast', '-crf', '24', '-pix_fmt', 'yuv420p', '-vf', "scale='if(gt(iw,ih),min(1280,iw),-2)':'if(gt(iw,ih),-2,min(1280,ih))'", '-c:a', 'aac', '-threads', '2']),
         '-map_metadata', '-1', '-movflags', '+faststart', out(v.file)]);
       v.thumb = v.id + '.jpg';
       await run(['-y', '-ss', String(Math.min(1, info.sec / 2)), '-i', out(v.file), '-frames:v', '1', '-vf', 'scale=480:-2', out(v.thumb)]);
@@ -178,7 +227,8 @@ async function processUpload(u) {
   } catch (e) {
     console.error('process:', e.message);
     removeVideo(v);
-    say(u.owner, `Не получилось опубликовать «${v.title}»: ${e.message.startsWith('Видео') || e.message.startsWith('Файл') ? e.message : 'ошибка обработки'}`);
+    const t = T[db.lang[u.owner]] || T.ru;
+    if (!db.banned[u.owner]) say(u.owner, `${t.failed} «${v.title}»: ${e.message.startsWith('Видео') ? t.long : e.message.startsWith('Файл') ? t.bad : t.err}`);
   } finally { for (const f of [src, ...filesOf(v).map(out)]) fs.rmSync(f, { force: true }); }
 }
 let queue = Promise.resolve(); // по одному, чтобы не забить память
@@ -228,44 +278,49 @@ const view = (v, uid) => ({ id: v.id, kind: v.kind, title: v.title, desc: v.desc
 
 async function handleApi(req, res, url) {
   const user = auth(req.headers['x-init-data']);
-  if (user && db.banned[user.id]) return send(res, 403, { error: 'Аккаунт заблокирован за нарушение правил' });
+  if (user && db.banned[user.id]) return send(res, 403, { banned: true });
   if (!user || !db.adults[user.id]) return send(res, 401, { error: 'Откройте через бота: /start и подтвердите 18+' });
   const uid = user.id, admin = isAdmin(uid), post = req.method === 'POST';
   const [, , root, id, action, sub] = url.pathname.split('/');
 
+  if (root === 'me') return send(res, 200, { lang: db.lang[uid] || null });
   if (root === 'feed') {
-    const q = (url.searchParams.get('q') || '').toLowerCase(), shorts = url.searchParams.has('shorts'), off = Number(url.searchParams.get('offset')) || 0;
-    const list = db.videos.filter(v => v.ready && !v.hidden && (!shorts || v.short) && (!q || (v.title + ' ' + v.tags).toLowerCase().includes(q))).reverse();
+    const off = Number(url.searchParams.get('offset')) || 0;
+    const list = db.videos.filter(v => v.ready && !v.hidden && v.kind === 'video').reverse();
     return send(res, 200, { admin, items: list.slice(off, off + 20).map(v => view(v, uid)), more: list.length > off + 20 });
   }
   if (root === 'upload' && post && !id) {
     const b = await json(req), size = Number(b.size), title = String(b.title || '').trim().slice(0, 100);
-    const kind = String(b.mime).startsWith('image/') ? 'photo' : String(b.mime).startsWith('video/') ? 'video' : null;
-    if (!kind || !title || !(size > 0)) return send(res, 400, { error: 'Нужны название и фото или видео' });
+    const kind = String(b.mime).startsWith('video/') ? 'video' : null;
+    if (!kind || !title || !(size > 0)) return send(res, 400, { error: 'Нужны название и видео' });
     if (!b.consent) return send(res, 400, { error: 'Подтвердите возраст и согласие участников' });
-    if (size > (kind === 'photo' ? 30 * 1048576 : MAX_FILE)) return send(res, 413, { error: 'Файл слишком большой' });
+    if (size > MAX_FILE) return send(res, 413, { error: 'Файл слишком большой' });
     if ([...uploads.values()].filter(u => u.owner === uid).length >= 3) for (const [k, u] of uploads) if (u.owner === uid && !u.busy) dropUpload(k);
     const disk = fs.statfsSync(TMP);
     if (disk.bavail * disk.bsize < size * 2 + 200e6) return send(res, 507, { error: 'На сервере нет места' });
     const vid = crypto.randomUUID();
     fs.writeFileSync(path.join(TMP, vid), '');
-    uploads.set(vid, { id: vid, owner: uid, size, got: 0, at: Date.now(), meta: { kind, title, desc: String(b.desc || '').slice(0, 1000), tags: String(b.tags || '').slice(0, 100) } });
+    uploads.set(vid, { id: vid, owner: uid, size, got: 0, parts: new Set(), busy: 0, at: Date.now(), meta: { kind, title, desc: String(b.desc || '').slice(0, 1000), tags: String(b.tags || '').slice(0, 100) } });
     return send(res, 200, { id: vid, chunk: CHUNK });
   }
   if (root === 'upload') {
     const u = uploads.get(id);
     if (!u || u.owner !== uid) return send(res, 404, { error: 'Загрузка не найдена, начните заново' });
-    if (req.method === 'PUT') {
-      if (u.busy || Number(url.searchParams.get('offset')) !== u.got) return send(res, 409, { got: u.got });
-      u.busy = true;
+    if (req.method === 'PUT') { // части можно слать параллельно и в любом порядке
+      const offset = Number(url.searchParams.get('offset'));
+      if (!Number.isInteger(offset) || offset < 0 || offset >= u.size || offset % CHUNK) return send(res, 400, { error: 'Лишние данные' });
+      u.busy++;
       try {
         const part = await readBody(req, CHUNK);
+        if (part.length !== Math.min(CHUNK, u.size - offset)) return send(res, 400, { error: 'Лишние данные' });
         if (!uploads.has(id)) return send(res, 404, { error: 'Загрузка отменена' });
-        if (u.got + part.length > u.size) return send(res, 400, { error: 'Лишние данные' });
-        await fs.promises.appendFile(path.join(TMP, id), part);
-        u.got += part.length; u.at = Date.now();
+        const fh = await fs.promises.open(path.join(TMP, id), 'r+');
+        try { for (let n = 0; n < part.length;) n += (await fh.write(part, n, part.length - n, offset + n)).bytesWritten; }
+        finally { await fh.close(); }
+        if (!u.parts.has(offset)) { u.parts.add(offset); u.got += part.length; }
+        u.at = Date.now();
         return send(res, 200, { got: u.got });
-      } finally { u.busy = false; }
+      } finally { u.busy--; }
     }
     if (post && action === 'done') {
       if (u.got !== u.size) return send(res, 409, { got: u.got });
@@ -318,8 +373,10 @@ const server = http.createServer((req, res) => {
   if (url.pathname.startsWith('/media/')) return media(req, res, url);
   const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
   if (!['index.html', 'app.js'].includes(name)) return send(res, 404, {});
-  res.writeHead(200, { 'content-type': TYPES[path.extname(name)], 'cache-control': 'no-cache' });
-  fs.createReadStream(path.join(__dirname, 'public', name)).pipe(res);
+  const gzip = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+  res.writeHead(200, { 'content-type': TYPES[path.extname(name)], 'cache-control': 'no-cache', ...(gzip && { 'content-encoding': 'gzip' }) });
+  const file = fs.createReadStream(path.join(__dirname, 'public', name));
+  (gzip ? file.pipe(zlib.createGzip()) : file).pipe(res);
 });
 server.requestTimeout = 0;
 const start = async () => {

@@ -24,8 +24,8 @@ async function sql(statements) {
   return out;
 }
 const DB = path.join(DATA, 'db.json'), saved = new Map();
-const empty = () => ({ adults: {}, banned: {}, lang: {}, videos: [] });
-const rows = db => new Map([...['adults', 'banned', 'lang'].map(k => [k, JSON.stringify(db[k])]), ...db.videos.map(v => ['v:' + v.id, JSON.stringify(v)])]);
+const empty = () => ({ adults: {}, banned: {}, lang: {}, users: {}, videos: [] });
+const rows = db => new Map([...['adults', 'banned', 'lang', 'users'].map(k => [k, JSON.stringify(db[k])]), ...db.videos.map(v => ['v:' + v.id, JSON.stringify(v)])]);
 async function load() {
   if (!TURSO) return { ...empty(), ...(fs.existsSync(DB) ? JSON.parse(fs.readFileSync(DB)) : {}) };
   const [, res] = await sql([['CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)'], ['SELECT k, v FROM kv']]);
