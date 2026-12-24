@@ -66,7 +66,13 @@ const PEACH = {
   uk: { donate: 'Донат', balance: 'Ваші персики', toAuthor: 'Надіслати автору ролика', send: 'Надіслати', onVideo: 'На цьому ролику: {n}', sent: 'Надіслано!', topup: 'Отримати персики', stars: 'Telegram Stars', refs: 'Реферальна система', rate: '1 персик = 1 зірка. Персики не можна вивести чи обміняти назад.', refText: 'За кожного друга, який уперше відкриє бота за вашим посиланням, ви отримаєте {n} персиків.', invited: 'Запрошено: {n}', copy: 'Скопіювати посилання', copied: 'Скопійовано', share: 'Поділитися', shareText: 'Заходь у RedPeach', other: 'Своя сума', low: 'Не вистачає персиків. Поповніть нижче.', paidOk: 'Баланс поповнено' },
   ro: { donate: 'Donație', balance: 'Piersicile tale', toAuthor: 'Trimite autorului', send: 'Trimite', onVideo: 'La acest videoclip: {n}', sent: 'Trimis!', topup: 'Obține piersici', stars: 'Telegram Stars', refs: 'Program de recomandări', rate: '1 piersică = 1 stea. Piersicile nu pot fi retrase sau schimbate înapoi.', refText: 'Primești {n} piersici pentru fiecare prieten care deschide botul prima dată prin linkul tău.', invited: 'Invitați: {n}', copy: 'Copiază linkul', copied: 'Copiat', share: 'Distribuie', shareText: 'Intră în RedPeach', other: 'Altă sumă', low: 'Nu ai destule piersici. Încarcă mai jos.', paidOk: 'Cont încărcat' }
 };
-for (const k in L) Object.assign(L[k], TERMS[k], EXTRA[k], AD[k], PEACH[k]);
+const GIFT = {
+  ru: { gift: '{name} отправил персиков: {n}', total: 'Всего персиков на ролике: {n}', broken: 'Видео не открылось', retry: 'Повторить' },
+  en: { gift: '{name} sent peaches: {n}', total: 'Peaches on this video: {n}', broken: 'The video did not open', retry: 'Retry' },
+  uk: { gift: '{name} надіслав персиків: {n}', total: 'Усього персиків на ролику: {n}', broken: 'Відео не відкрилося', retry: 'Повторити' },
+  ro: { gift: '{name} a trimis piersici: {n}', total: 'Piersici la acest videoclip: {n}', broken: 'Videoclipul nu s-a deschis', retry: 'Reîncearcă' }
+};
+for (const k in L) Object.assign(L[k], TERMS[k], EXTRA[k], AD[k], PEACH[k], GIFT[k]);
 // ошибки сервера приходят по-русски
 const ERR = {
   'Откройте через бота: /start и подтвердите 18+': ['Open through the bot: /start and confirm 18+', 'Відкрийте через бота: /start і підтвердьте 18+', 'Deschide prin bot: /start și confirmă 18+'],
@@ -210,7 +216,7 @@ function focusCard(target) {
     } else if (video.getAttribute('src')) { video.pause(); video.removeAttribute('src'); video.load(); }
   });
   const video = target.querySelector('video');
-  if (video) play(video);
+  if (video) { play(video); check(target, video); }
   if (target.v) viewed(target.v);
   else if (target.ad && !target.counted) { target.counted = true; post(`api/ad/${target.ad.id}/view`).catch(() => {}); }
   if (i >= all.length - 4 && more) load(true);
@@ -237,6 +243,23 @@ function seekBar(c, m) {
   zone.onpointerup = e => { if (startX !== null) seek(e); end(); };
   zone.onpointercancel = end; // вертикальный свайп листает ленту, а не перематывает
   return paint;
+}
+// ====== ЕСЛИ ВИДЕО НЕ ПОКАЗЫВАЕТСЯ ======
+function broken(c, m, reason) {
+  if (!m.getAttribute('src') || c.querySelector('.broken')) return;
+  const why = `${reason} e${m.error?.code || 0} n${m.networkState} r${m.readyState} ${m.videoWidth}x${m.videoHeight}`;
+  const box = el('div', c, '', 'broken'); el('p', box, t('broken')); el('small', box, why);
+  const b = el('button', box, t('retry')); b.type = 'button';
+  b.onclick = () => { box.remove(); m.src = m.dataset.src; m.load(); play(m); };
+  if (c.v) post(`api/v/${c.v.id}/broken`, { why }).catch(() => {});
+}
+function check(c, m) { // через 10 секунд на ролике должна быть картинка
+  clearTimeout(c.timer);
+  c.timer = setTimeout(() => {
+    if (current !== c || document.hidden || $('shorts').hidden) return;
+    if (m.readyState < 2) broken(c, m, 'load');
+    else if (!m.videoWidth) broken(c, m, 'picture');
+  }, 10000);
 }
 // ====== РЕКЛАМА ======
 const OWNER = 'kurihama';
@@ -276,6 +299,8 @@ function card(v) {
   const state = el('div', c, '', 'state'); state.hidden = true;
   const paint = seekBar(c, m);
   m.onwaiting = () => c.classList.add('wait');
+  m.onerror = () => broken(c, m, 'error');
+  m.onloadeddata = () => c.querySelector('.broken')?.remove();
   m.onplaying = m.onpause = m.oncanplay = () => c.classList.remove('wait');
   m.onplay = () => { state.hidden = true; };
   c.watched = 0;
@@ -369,15 +394,22 @@ async function openComments(v) {
   donVideo = v; comTab(false);
   if (comId !== v.id) $('comText').value = '';
   comId = v.id; grow(); $('comList').replaceChildren(); el('p', $('comList'), '…'); $('com').showModal();
-  try { const d = await api(`api/v/${v.id}/comments`); if (comId === v.id) drawComments(d.items); }
+  try { const d = await api(`api/v/${v.id}/comments`); if (comId === v.id) drawComments(d.items, d.total); }
   catch (e) { if (comId === v.id) { $('comList').replaceChildren(); el('p', $('comList'), e.message); } }
 }
-function drawComments(items) {
+function drawComments(items, total = 0) {
   const list = $('comList'), id = comId; list.replaceChildren();
+  if (total) el('p', list, fill('total', total), 'total');
   if (!items.length) el('p', list, t('noComments'));
   for (const c of items) {
-    const box = el('div', list, '', 'c'), head = el('small', box, c.name.replace(/^Гость/, t('guest'))); el('p', box, c.text);
-    if (c.can) { const b = el('button', head, t('del')); b.type = 'button'; b.onclick = async () => { try { const d = await post(`api/v/${id}/comments/${c.id}`); if (comId === id) drawComments(d.items); } catch (e) { note(e.message); } }; }
+    const name = c.name.replace(/^Гость/, t('guest')), box = el('div', list, '', c.peach ? 'c gift' : 'c'), head = el('small', box, c.peach ? '' : name);
+    if (c.peach) {
+      el('p', box, t('gift').replace('{name}', name).replace('{n}', c.peach));
+      const row = el('div', box, '', 'peaches');
+      for (let i = 0; i < Math.min(c.peach, 8); i++) row.append(peach(`${c.id}:${i}`));
+      if (c.peach > 8) el('b', row, `+${c.peach - 8}`);
+    } else el('p', box, c.text);
+    if (c.can) { const b = el('button', head, t('del')); b.type = 'button'; b.onclick = async () => { try { const d = await post(`api/v/${id}/comments/${c.id}`); if (comId === id) drawComments(d.items, d.total); } catch (e) { note(e.message); } }; }
     if (c.uid && admin) { const b = el('button', head, t('ban')); b.type = 'button'; b.onclick = async () => { if (await ask(t('askBanCom'))) { try { await post(`api/ban/${c.uid}`); $('com').close(); show(source === 'saved' ? 'saved' : 'shorts', true); } catch (e) { note(e.message); } } }; }
   }
 }
@@ -391,12 +423,47 @@ $('comForm').onsubmit = async e => {
   sending = true; $('comSend').disabled = true;
   try {
     const d = await post(`api/v/${id}/comments`, { text });
-    if (comId === id) { $('comText').value = ''; drawComments(d.items); $('comList').scrollTop = $('comList').scrollHeight; }
+    if (comId === id) { $('comText').value = ''; drawComments(d.items, d.total); $('comList').scrollTop = $('comList').scrollHeight; }
   } catch (err) { note(err.message); }
   sending = false; grow();
 };
 $('comClose').onclick = () => $('com').close();
 $('com').onclick = e => { if (e.target === $('com')) $('com').close(); }; // касание мимо окна закрывает
+
+// ====== УНИКАЛЬНЫЕ ПЕРСИКИ ======
+// цвет, узор и движение считаются из номера подарка, поэтому у всех зрителей персик выглядит одинаково
+const BODY = 'M50 25C36 13 9 22 9 50c0 25 25 40 41 46 16-6 41-21 41-46 0-28-27-37-41-25z';
+const MOVES = ['jiggle', 'bounce', 'twerk', 'slap', 'pulse', 'sway', 'flip', 'squish'];
+let peachNo = 0;
+function random(seed) {
+  let h = 2166136261;
+  for (const ch of seed) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return () => { h = Math.imul(h ^ (h >>> 15), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); return ((h ^= h >>> 16) >>> 0) / 4294967296; };
+}
+const MOTIFS = [
+  c => `<circle cx="6" cy="6" r="3.4" fill="${c}"/>`,
+  c => `<path d="M6 10C1 7 1 2 4 2c1 0 2 1 2 2 0-1 1-2 2-2 3 0 3 5-2 8z" fill="${c}"/>`,
+  c => `<path d="M6 1l1.500 3.500L11 5 8.500 7.500 9 11 6 9 3 11l.5-3.500L1 5l3.500-.5z" fill="${c}"/>`,
+  c => `<path d="M0 3h12M0 9h12" stroke="${c}" stroke-width="2.500"/>`,
+  c => `<path d="M0 8l3-4 3 4 3-4 3 4" fill="none" stroke="${c}" stroke-width="2"/>`,
+  c => `<circle cx="6" cy="6" r="4" fill="none" stroke="${c}" stroke-width="1.800"/>`,
+  c => `<path d="M6 1l5 5-5 5-5-5z" fill="${c}"/>`,
+  c => `<path d="M0 6q3-5 6 0t6 0" fill="none" stroke="${c}" stroke-width="2"/>`
+];
+function peach(seed) {
+  const r = random(seed), id = 'pc' + ++peachNo, hue = Math.floor(r() * 360), size = 9 + Math.floor(r() * 9), turn = Math.floor(r() * 180);
+  const motif = MOTIFS[Math.floor(r() * MOTIFS.length)], ink = `hsl(${(hue + 40 + Math.floor(r() * 200)) % 360} 95% 82%)`;
+  const move = MOVES[Math.floor(r() * MOVES.length)], box = document.createElement('i');
+  box.className = 'peach ' + move;
+  box.style.cssText = `animation-duration:${(0.7 + r()).toFixed(2)}s;animation-delay:-${r().toFixed(2)}s`;
+  box.innerHTML = `<svg viewBox="0 0 100 100" aria-hidden="true"><defs>
+    <radialGradient id="${id}g" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="hsl(${hue} 95% 76%)"/><stop offset="1" stop-color="hsl(${(hue + 330) % 360} 80% 46%)"/></radialGradient>
+    <pattern id="${id}p" width="${size}" height="${size}" patternUnits="userSpaceOnUse" patternTransform="rotate(${turn})"><g transform="scale(${size / 12})">${motif(ink)}</g></pattern></defs>
+    <path d="${BODY}" fill="url(#${id}g)"/><path d="${BODY}" fill="url(#${id}p)" opacity=".75"/>
+    <path d="M50 26C62 40 66 68 50 95" fill="none" stroke="#0005" stroke-width="3" stroke-linecap="round"/>
+    <path d="M49 23C40 8 25 8 19 14c8 11 20 13 30 9zm2 0C60 8 75 8 81 14c-8 11-20 13-30 9z" fill="#2f9e44"/></svg>`;
+  return box;
+}
 
 // ====== ПЕРСИКИ ======
 let donVideo, wallet, amount = 5, donSeq = 0;
@@ -433,6 +500,7 @@ $('sendPeach').onclick = async () => {
   try {
     const d = await post(`api/v/${v.id}/donate`, { amount: n });
     v.peaches = d.peaches; wallet.balance = d.balance; $('donMsg').textContent = t('sent'); W.HapticFeedback?.notificationOccurred('success');
+    paintWallet(); showGift(v, n);
   } catch (e) { $('donMsg').textContent = e.message; }
   paintWallet();
 };
@@ -463,6 +531,22 @@ $('copyRef').onclick = async () => {
   catch { getSelection().selectAllChildren($('refLink')); }
 };
 $('shareRef').onclick = () => { if (wallet?.link) openLink(`https://t.me/share/url?url=${encodeURIComponent(wallet.link)}&text=${encodeURIComponent(t('shareText'))}`); };
+
+// после отправки: фейерверк из персиков и запись в комментариях
+async function showGift(v, n) {
+  comTab(false);
+  try {
+    const d = await api(`api/v/${v.id}/comments`);
+    if (comId !== v.id) return;
+    drawComments(d.items, d.total); $('comList').scrollTop = $('comList').scrollHeight;
+    const mine = d.items.filter(c => c.peach).at(-1), fx = el('div', $('com'), '', 'fx');
+    for (let i = 0; i < Math.min(n, 12); i++) {
+      const s = el('span', fx); s.style.cssText = `left:${(i * 37 + 8) % 80}%;top:${18 + (i * 23) % 55}%;animation-delay:${i * 0.09}s`;
+      s.append(peach(`${mine?.id}:${i}`));
+    }
+    setTimeout(() => fx.remove(), 2600);
+  } catch (e) { note(e.message); }
+}
 
 // ====== ЗАГРУЗКА ======
 $('file').onchange = () => { $('fname').textContent = $('file').files[0]?.name || t('pick'); };
