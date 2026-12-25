@@ -507,7 +507,7 @@ $('sendPeach').onclick = async () => {
 $('openStars').onclick = () => { $('buyBox').hidden = !$('buyBox').hidden; $('refBox').hidden = true; };
 $('openRefs').onclick = () => { $('refBox').hidden = !$('refBox').hidden; $('buyBox').hidden = true; };
 for (const n of [10, 50, 100, 500]) {
-  const b = el('button', $('packs')); b.type = 'button'; b.innerHTML = `${n} <img src="peach.png" alt="">`; el('small', b, `${n} ★`);
+  const b = el('button', $('packs')); b.type = 'button'; b.innerHTML = `${n} <img src="peach.svg" alt="">`; el('small', b, `${n} ★`);
   b.onclick = () => buy(n);
 }
 $('buyOwn').onclick = () => buy(Math.floor(Number($('ownBuy').value)));
