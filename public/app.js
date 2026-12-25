@@ -72,7 +72,13 @@ const GIFT = {
   uk: { gift: '{name} надіслав персиків: {n}', total: 'Усього персиків на ролику: {n}', broken: 'Відео не відкрилося', retry: 'Повторити' },
   ro: { gift: '{name} a trimis piersici: {n}', total: 'Piersici la acest videoclip: {n}', broken: 'Videoclipul nu s-a deschis', retry: 'Reîncearcă' }
 };
-for (const k in L) Object.assign(L[k], TERMS[k], EXTRA[k], AD[k], PEACH[k], GIFT[k]);
+const UP = {
+  ru: { mine: 'Мои загрузки', processing: 'Обрабатывается…', ready: 'Опубликовано', hidden: 'На проверке', failed: 'Не опубликовано', long: 'длиннее 3 минут', bad: 'файл не похож на видео', err: 'ошибка обработки', saving: 'Сохраняю на сервере…', accepted: 'Принято. Статус виден ниже, бот напишет, когда ролик выйдет.', tooBig: 'Файл больше {n} МБ', resume: 'Повторить загрузку', other: 'Выбрать другое видео' },
+  en: { mine: 'My uploads', processing: 'Processing…', ready: 'Published', hidden: 'Under review', failed: 'Not published', long: 'longer than 3 minutes', bad: 'not a video file', err: 'processing error', saving: 'Saving on the server…', accepted: 'Received. See the status below; the bot will message you.', tooBig: 'The file is over {n} MB', resume: 'Retry upload', other: 'Choose another video' },
+  uk: { mine: 'Мої завантаження', processing: 'Обробляється…', ready: 'Опубліковано', hidden: 'На перевірці', failed: 'Не опубліковано', long: 'довше за 3 хвилини', bad: 'файл не схожий на відео', err: 'помилка обробки', saving: 'Зберігаю на сервері…', accepted: 'Прийнято. Статус видно нижче, бот напише.', tooBig: 'Файл більший за {n} МБ', resume: 'Повторити завантаження', other: 'Вибрати інше відео' },
+  ro: { mine: 'Încărcările mele', processing: 'Se procesează…', ready: 'Publicat', hidden: 'În verificare', failed: 'Nepublicat', long: 'peste 3 minute', bad: 'fișierul nu este video', err: 'eroare de procesare', saving: 'Se salvează pe server…', accepted: 'Primit. Vezi starea mai jos; botul îți va scrie.', tooBig: 'Fișierul depășește {n} MB', resume: 'Reîncearcă încărcarea', other: 'Alege alt videoclip' }
+};
+for (const k in L) Object.assign(L[k], TERMS[k], EXTRA[k], AD[k], PEACH[k], GIFT[k], UP[k]);
 // ошибки сервера приходят по-русски
 const ERR = {
   'Откройте через бота: /start и подтвердите 18+': ['Open through the bot: /start and confirm 18+', 'Відкрийте через бота: /start і підтвердьте 18+', 'Deschide prin bot: /start și confirmă 18+'],
@@ -91,6 +97,7 @@ const ERR = {
   'Не хватает персиков': ['Not enough peaches', 'Не вистачає персиків', 'Nu ai destule piersici'],
   'Нельзя отправить самому себе': ['You cannot send to yourself', 'Не можна надіслати собі', 'Nu îți poți trimite ție'],
   'Не удалось создать счёт': ['Could not create the invoice', 'Не вдалося створити рахунок', 'Factura nu a putut fi creată'],
+  'Сервер запускается, подождите минуту': ['The server is starting, wait a minute', 'Сервер запускається, зачекайте хвилину', 'Serverul pornește, așteaptă un minut'],
   'Ошибка сервера': ['Server error', 'Помилка сервера', 'Eroare de server']
 };
 let lang = 'ru';
@@ -367,11 +374,33 @@ async function loadSaved() {
     if (!d.items.length) $('msg').textContent = t('favEmpty');
   } catch (e) { if (my === seq) fail(e); }
 }
+let maxMb = 200, mineTimer, waiting = new Set();
 async function showLeft() {
   try {
     const d = await api('api/me');
+    if (d.maxMb) maxMb = d.maxMb;
     if (d.limit) document.querySelector('[data-i="hint"]').textContent = `${t('hint')} ${t('left').replace('{left}', d.left).replace('{n}', d.limit)}`;
   } catch {}
+  showMine();
+}
+// статусы своих роликов; пока что-то обрабатывается, обновляем каждые 5 секунд
+async function showMine() {
+  clearTimeout(mineTimer);
+  if ($('form').hidden || demo) return;
+  try {
+    const { items } = await api('api/mine'), list = $('mine');
+    list.replaceChildren();
+    if (items.length) el('h3', list, t('mine'));
+    for (const v of items) {
+      const row = el('div', list, '', 'row-up ' + v.status);
+      if (v.thumb) el('img', row).src = v.thumb; else el('i', row);
+      const text = el('div', row); el('b', text, v.title);
+      el('small', text, v.status === 'failed' ? `${t('failed')}: ${t(v.reason)}` : t(v.status));
+      if (v.status === 'ready' && waiting.delete(v.id)) stale = true; // лента обновится при открытии
+      if (v.status === 'processing') waiting.add(v.id);
+    }
+    if (items.some(v => v.status === 'processing')) mineTimer = setTimeout(showMine, 5000);
+  } catch { mineTimer = setTimeout(showMine, 10000); }
 }
 $('tShorts').onclick = () => show('shorts'); $('tAdd').onclick = () => show('add'); $('tFav').onclick = () => show('saved');
 document.addEventListener('visibilitychange', () => {
@@ -549,7 +578,25 @@ async function showGift(v, n) {
 }
 
 // ====== ЗАГРУЗКА ======
-$('file').onchange = () => { $('fname').textContent = $('file').files[0]?.name || t('pick'); };
+let previewUrl, pending = null; // pending: начатая загрузка, которую можно продолжить
+const submit = () => $('form').querySelector('.hot');
+function resetPick() {
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = null; pending = null;
+  $('preview').hidden = true; $('preview').removeAttribute('src'); $('finfo').textContent = '';
+  $('fname').textContent = t('pick'); submit().textContent = t('publish');
+}
+$('file').onchange = () => {
+  const file = $('file').files[0];
+  resetPick(); $('msg').textContent = '';
+  if (!file) return;
+  const size = `${(file.size / 1048576).toFixed(1)} MB`;
+  previewUrl = URL.createObjectURL(file);
+  const p = $('preview'); p.hidden = false; p.src = previewUrl + '#t=0.1';
+  p.onloadedmetadata = () => { $('finfo').textContent = `${size} · ${clock(p.duration || 0)}`; if (p.duration > 181) $('msg').textContent = t('tooLong'); };
+  $('finfo').textContent = size; $('fname').textContent = t('other');
+  if (file.size > maxMb * 1048576) $('msg').textContent = t('tooBig').replace('{n}', maxMb);
+};
 const duration = file => new Promise(ok => {
   const v = document.createElement('video'), url = URL.createObjectURL(file), done = d => { URL.revokeObjectURL(url); ok(d); };
   v.preload = 'metadata'; v.onloadedmetadata = () => done(v.duration); v.onerror = () => done(0); v.src = url;
@@ -567,8 +614,8 @@ const putPart = (url, blob, onProgress) => new Promise((ok, no) => {
   x.onerror = x.ontimeout = () => no(new Error(t('net')));
   x.send(blob);
 });
-async function sendFile(id, file, chunk) {
-  const sent = [], total = Math.ceil(file.size / chunk);
+async function sendFile({ id, file, chunk, sent }) { // sent переживает повтор: готовые части не шлём заново
+  const total = Math.ceil(file.size / chunk);
   let next = 0, dead = false;
   const progress = () => {
     const p = sent.reduce((a, b) => a + (b || 0), 0) / file.size;
@@ -577,6 +624,7 @@ async function sendFile(id, file, chunk) {
   const worker = async () => {
     while (next < total && !dead) {
       const n = next++, part = file.slice(n * chunk, (n + 1) * chunk);
+      if (sent[n] === part.size) continue;
       for (let tries = 0; ;) {
         try { await putPart(`api/upload/${id}?offset=${n * chunk}`, part, loaded => { sent[n] = loaded; progress(); }); sent[n] = part.size; progress(); break; }
         catch (err) {
@@ -591,18 +639,27 @@ async function sendFile(id, file, chunk) {
 }
 $('form').onsubmit = async e => {
   e.preventDefault();
-  const form = e.target, file = $('file').files[0], b = form.querySelector('.hot');
+  const form = e.target, file = $('file').files[0], b = submit();
   if (!file) return;
-  b.disabled = true; $('prog').hidden = false; $('prog').value = 0; $('msg').textContent = t('uploading');
+  if (file.size > maxMb * 1048576) return fail(new Error(t('tooBig').replace('{n}', maxMb)));
+  b.disabled = true; $('file').disabled = true; $('prog').hidden = false; $('prog').value = 0; $('msg').textContent = t('uploading');
   try {
-    if (await duration(file) > 3 * 60 + 1) throw new Error(t('tooLong'));
-    const f = form.elements;
-    const { id, chunk } = await post('api/upload', { title: f.title.value, desc: f.desc.value, tags: f.tags.value, consent: f.consent.checked, size: file.size, mime: file.type });
-    await sendFile(id, file, chunk);
-    await post(`api/upload/${id}/done`);
-    form.reset(); $('file').onchange(); stale = true; $('msg').textContent = t('uploaded'); showLeft();
-  } catch (err) { fail(err); }
-  b.disabled = false; $('prog').hidden = true;
+    if (!pending) {
+      if (await duration(file) > 3 * 60 + 1) throw new Error(t('tooLong'));
+      const f = form.elements;
+      const { id, chunk } = await post('api/upload', { title: f.title.value, desc: f.desc.value, tags: f.tags.value, consent: f.consent.checked, size: file.size, mime: file.type || 'video/mp4' });
+      pending = { id, chunk, file, sent: [] };
+    }
+    await sendFile(pending);
+    $('msg').textContent = t('saving');
+    await post(`api/upload/${pending.id}/done`);
+    form.reset(); resetPick(); stale = true; $('msg').textContent = t('accepted');
+  } catch (err) {
+    if (err.status === 404) pending = null; // сервер забыл загрузку: начнём заново
+    if (pending) b.textContent = t('resume');
+    fail(err);
+  }
+  b.disabled = false; $('file').disabled = false; $('prog').hidden = true; showLeft();
 };
 
 $('cancelRep').onclick = () => $('rep').close();
