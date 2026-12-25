@@ -319,19 +319,21 @@ async function fixVideos(chat) {
   }
   await say(chat, `Готово. Перекодировано: ${fixed}, ошибок: ${failed}.`);
 }
-// h264/aac только перепаковываем (быстро), остальное перекодируем
+// готовое h264 не перекодируем: качество и кадры остаются как есть; не-AAC звук переделываем отдельно
 function encodeVideo(src, info, dest) {
-  const heavy = fs.statSync(src).size * 8 / info.sec > Number(process.env.TRANSCODE_OVER_MBPS || 12) * 1e6; // тяжёлое сжимаем, чтобы экономить место
-  const copy = !heavy && playable(info);
-  return run(['-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0?', ...(copy ? ['-c', 'copy']
+  const copy = playable({ ...info, audio: null });
+  const audio = !info.audio || info.audio[1] === 'aac' ? 'copy' : 'aac';
+  return run(['-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0?', ...(copy ? ['-c:v', 'copy', '-c:a', audio]
     : ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p', '-vf', "scale='if(gt(iw,ih),trunc(min(1280,iw)/2)*2,-2)':'if(gt(iw,ih),-2,trunc(min(1280,ih)/2)*2)'", '-c:a', 'aac', '-threads', '2']),
     '-map_metadata', '-1', '-movflags', '+faststart', dest]);
 }
 const tell = (uid, text) => { if (!db.banned[uid]) say(uid, text); };
 function failVideo(v, e) {
   console.error('process:', v.id, e.message);
-  dropFiles(v);
-  delete v.raw; delete v.file; delete v.thumb;
+  const userFault = /^(Видео|Файл)/.test(e.message);
+  dropFiles(userFault ? v : { file: v.file, thumb: v.thumb }); // при нашем сбое исходник остаётся в канале
+  if (userFault) delete v.raw;
+  delete v.file; delete v.thumb;
   Object.assign(v, { ready: false, bytes: 0, failed: e.message.startsWith('Видео') ? 'long' : e.message.startsWith('Файл') ? 'bad' : 'err', failedAt: Date.now() });
   db.ups[v.owner] = (db.ups[v.owner] || []).slice(0, -1); // неудачная загрузка не тратит лимит
   save();
@@ -361,14 +363,27 @@ async function processUpload(id) {
     lap('кодирование');
     await run(['-y', '-ss', String(Math.min(1, info.sec / 2)), '-i', out(v.file), '-frames:v', '1', '-vf', 'scale=480:-2', out(v.thumb)]);
     lap('превью');
-    await Promise.all(made.map(f => store.put(f, out(f))));
-    lap('отправка в канал');
-    if (!find(v.id)) return Promise.all(made.map(f => store.del(f))); // удалили, пока обрабатывался
-    const raw = v.raw;
+    if (!find(v.id)) return; // удалили, пока обрабатывался
+    // копия в кэш на диске делается сразу, отправка в канал идёт дальше
+    const stored = Promise.all(made.map(f => store.put(f, out(f))));
     v.bytes = made.reduce((n, f) => n + fs.statSync(out(f)).size, 0);
-    v.ready = true; v.at = Date.now(); delete v.raw; delete v.tries;
+    const files = [...made];
+    // исходник удаляем только после того, как готовые файлы легли в канал
+    const finish = async () => {
+      await stored;
+      console.log('[video]', v.id, 'сохранено в канал');
+      if (!find(v.id)) return Promise.all(files.map(f => store.del(f))); // удалили, пока отправлялся
+      const raw = v.raw;
+      delete v.raw; delete v.tries;
+      await flush();
+      if (raw) await store.del(raw).catch(e => console.error('delete:', e.message));
+    };
+    // без копии исходника в канале публикуем только после сохранения
+    if (!v.raw) await stored;
+    v.ready = true; v.at = Date.now();
     await flush();
-    if (raw) store.del(raw).catch(e => console.error('delete:', e.message));
+    lap('опубликовано');
+    finish().catch(e => console.error('store, исходник сохранён, повтор после перезапуска:', v.id, e.message));
     tell(v.owner, `✅ «${v.title}»`);
     if (process.env.NOTIFY_UPLOADS !== '0' && !isAdmin(v.owner))
       say(ADMIN_ID, `🆕 Опубликован: ${v.title}\nАвтор: ${v.owner}\n${fileUrl(v.file, 864e5, true)}`, { reply_markup: modButtons(v) });
@@ -385,8 +400,12 @@ async function processUpload(id) {
     if (!again) fs.rmSync(src, { force: true });
   }
 }
-let queue = Promise.resolve(); // по одному, чтобы не забить память
-const enqueue = id => { queue = queue.then(() => processUpload(id)).catch(e => console.error(e)); };
+let queue = Promise.resolve(), fast = Promise.resolve(); // по одному в каждой очереди, чтобы не забить память
+// h264 не ждёт за роликами, которые надо перекодировать
+const enqueue = id => probe(path.join(TMP, id)).then(info => {
+  const next = q => q.then(() => processUpload(id)).catch(e => console.error(e));
+  if (playable({ ...info, audio: null })) fast = next(fast); else queue = next(queue);
+});
 
 // /migrate: перенести файлы из Backblaze B2 в R2
 let migrating = false;
@@ -640,7 +659,8 @@ async function handleApi(req, res, url) {
       db.videos.push(v);
       await flush();
       // исходник сразу в хранилище: перезапуск сервера больше не теряет ролик
-      try { await store.put('raw-' + id, path.join(TMP, id)); v.raw = 'raw-' + id; await flush(); }
+      const t0 = Date.now();
+      try { await store.put('raw-' + id, path.join(TMP, id)); v.raw = 'raw-' + id; await flush(); console.log('[video]', id, 'исходник в канале', ((Date.now() - t0) / 1000).toFixed(1) + 'с'); }
       catch (e) { console.error('raw:', e.message); }
       if (!isAdmin(uid)) say(ADMIN_ID, `⏳ Новая загрузка: ${v.title}\nАвтор: ${uid}\nИдёт обработка.`);
       enqueue(id);
@@ -743,8 +763,10 @@ const start = () => server.listen(PORT, async () => {
   // на Render старая копия ещё работает: ждём, чтобы одна сессия не была подключена дважды
   await pause(Number(process.env.TG_START_DELAY ?? (process.env.RENDER ? 90 : 0)) * 1000);
   db = await store.load().catch(e => { console.error('❌ Старт:', e.message); process.exit(1); });
-  for (const v of db.videos.filter(v => v.failed && Date.now() - v.failedAt > DAY)) removeVideo(v);
+  for (const v of db.videos.filter(v => v.failed && !v.raw && Date.now() - v.failedAt > DAY)) removeVideo(v);
   // обработка прервана перезапуском: продолжаем из исходника в хранилище
+  // не успели сохраниться в канал до перезапуска: собираем заново из исходника
+  for (const v of db.videos.filter(v => v.ready && v.raw)) { v.ready = false; v.tries = 0; }
   const pending = db.videos.filter(v => !v.ready && !v.failed);
   for (const v of pending) v.raw ? enqueue(v.id) : failVideo(v, new Error('исходник потерян при перезапуске'));
   console.log('✅ База загружена');
