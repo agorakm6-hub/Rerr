@@ -79,6 +79,21 @@ const UP = {
   ro: { mine: 'Încărcările mele', processing: 'Se procesează…', ready: 'Publicat', hidden: 'În verificare', failed: 'Nepublicat', long: 'peste 3 minute', bad: 'fișierul nu este video', err: 'eroare de procesare', saving: 'Se salvează pe server…', accepted: 'Primit. Vezi starea mai jos; botul îți va scrie.', tooBig: 'Fișierul depășește {n} MB', resume: 'Reîncearcă încărcarea', other: 'Alege alt videoclip' }
 };
 for (const k in L) Object.assign(L[k], TERMS[k], EXTRA[k], AD[k], PEACH[k], GIFT[k], UP[k]);
+const SOCIAL = {
+  ru: { search: 'Поиск', searchPh: 'Название, тег или автор', nothing: 'Ничего не найдено', videos: 'видео', views: 'просмотры', likes: 'лайки', peaches: 'персики', you: 'вы', reply: 'Ответить', replying: 'Ответ для {name}', more: 'Ответы: {n}', less: 'Скрыть ответы', now: 'сейчас', m: '{n} мин', h: '{n} ч', d: '{n} д', back: 'Назад', profile: 'Профиль', comPh: 'Напишите комментарий' },
+  en: { search: 'Search', searchPh: 'Title, tag or author', nothing: 'Nothing found', videos: 'videos', views: 'views', likes: 'likes', peaches: 'peaches', you: 'you', reply: 'Reply', replying: 'Replying to {name}', more: 'Replies: {n}', less: 'Hide replies', now: 'now', m: '{n}m', h: '{n}h', d: '{n}d', back: 'Back', profile: 'Profile', comPh: 'Add a comment' },
+  uk: { search: 'Пошук', searchPh: 'Назва, тег або автор', nothing: 'Нічого не знайдено', videos: 'відео', views: 'перегляди', likes: 'лайки', peaches: 'персики', you: 'ви', reply: 'Відповісти', replying: 'Відповідь для {name}', more: 'Відповіді: {n}', less: 'Сховати відповіді', now: 'зараз', m: '{n} хв', h: '{n} год', d: '{n} д', back: 'Назад', profile: 'Профіль', comPh: 'Напишіть коментар' },
+  ro: { search: 'Căutare', searchPh: 'Titlu, etichetă sau autor', nothing: 'Nu s-a găsit nimic', videos: 'videoclipuri', views: 'vizualizări', likes: 'aprecieri', peaches: 'piersici', you: 'tu', reply: 'Răspunde', replying: 'Răspuns pentru {name}', more: 'Răspunsuri: {n}', less: 'Ascunde răspunsurile', now: 'acum', m: '{n} min', h: '{n} h', d: '{n} z', back: 'Înapoi', profile: 'Profil', comPh: 'Scrie un comentariu' }
+};
+const PROF = {
+  ru: { following: 'подписки', followers: 'подписчики', follow: 'Подписаться', followed: 'Вы подписаны', edit: 'Изменить профиль', photo: 'Загрузить фото', peachAva: 'Или выберите персик', cover: 'Обложка', name: 'Имя', bio: 'О себе', namePh: 'Как вас называть', bioPh: 'Пара слов о себе', saveBtn: 'Сохранить', mine: 'Мои загрузки', myVideos: 'Мои видео', noPeople: 'Пока никого', reset: 'Сбросить профиль', askReset: 'Стереть имя, описание и фото этого человека?', sum: 'Видео: {v} · Просмотры: {w}' },
+  en: { following: 'following', followers: 'followers', follow: 'Follow', followed: 'Following', edit: 'Edit profile', photo: 'Upload photo', peachAva: 'Or pick a peach', cover: 'Cover', name: 'Name', bio: 'About', namePh: 'What to call you', bioPh: 'A few words about you', saveBtn: 'Save', myVideos: 'My videos', noPeople: 'Nobody yet', reset: 'Reset profile', askReset: 'Erase the name, bio and photo of this person?', sum: 'Videos: {v} · Views: {w}' },
+  uk: { following: 'підписки', followers: 'підписники', follow: 'Підписатися', followed: 'Ви підписані', edit: 'Редагувати профіль', photo: 'Завантажити фото', peachAva: 'Або оберіть персик', cover: 'Обкладинка', name: 'Імʼя', bio: 'Про себе', namePh: 'Як вас називати', bioPh: 'Кілька слів про себе', saveBtn: 'Зберегти', myVideos: 'Мої відео', noPeople: 'Поки нікого', reset: 'Скинути профіль', askReset: 'Стерти імʼя, опис і фото цієї людини?', sum: 'Відео: {v} · Перегляди: {w}' },
+  ro: { following: 'urmărește', followers: 'urmăritori', follow: 'Urmărește', followed: 'Urmărești', edit: 'Editează profilul', photo: 'Încarcă o poză', peachAva: 'Sau alege o piersică', cover: 'Copertă', name: 'Nume', bio: 'Despre tine', namePh: 'Cum să-ți spunem', bioPh: 'Câteva cuvinte despre tine', saveBtn: 'Salvează', myVideos: 'Videoclipurile mele', noPeople: 'Încă nimeni', reset: 'Resetează profilul', askReset: 'Ștergi numele, descrierea și poza acestei persoane?', sum: 'Videoclipuri: {v} · Vizualizări: {w}' }
+};
+const UI = { ru: { recharge: 'Пополнить', custom: 'Другая', ownSum: 'Своя сумма', views2: 'Смотреть ответы ({n})', upload: 'Загрузить видео' }, en: { recharge: 'Recharge', custom: 'Custom', ownSum: 'Other amount', views2: 'View replies ({n})', upload: 'Upload a video' },
+  uk: { recharge: 'Поповнити', custom: 'Інша', ownSum: 'Своя сума', views2: 'Дивитися відповіді ({n})', upload: 'Завантажити відео' }, ro: { recharge: 'Reîncarcă', custom: 'Alta', ownSum: 'Altă sumă', views2: 'Vezi răspunsurile ({n})', upload: 'Încarcă un videoclip' } };
+for (const k in L) { Object.assign(L[k], UI[k]); delete PROF[k].mine; Object.assign(L[k], SOCIAL[k], PROF[k]); }
 // ошибки сервера приходят по-русски
 const ERR = {
   'Откройте через бота: /start и подтвердите 18+': ['Open through the bot: /start and confirm 18+', 'Відкрийте через бота: /start і підтвердьте 18+', 'Deschide prin bot: /start și confirmă 18+'],
@@ -93,6 +108,12 @@ const ERR = {
   'Не так быстро': ['Not so fast', 'Не так швидко', 'Nu atât de repede'],
   'Нет доступа': ['No access', 'Немає доступу', 'Acces interzis'],
   'Опишите причину жалобы': ['Describe the reason', 'Опишіть причину скарги', 'Descrie motivul'],
+  'Имя от 2 до 24 символов': ['The name must be 2 to 24 characters', 'Імʼя від 2 до 24 символів', 'Numele trebuie să aibă între 2 și 24 de caractere'],
+  'Это имя занято': ['This name is taken', 'Це імʼя зайняте', 'Acest nume este ocupat'],
+  'Это имя нельзя использовать': ['This name is not allowed', 'Це імʼя не можна використати', 'Acest nume nu este permis'],
+  'Не удалось обработать картинку': ['Could not process the picture', 'Не вдалося обробити картинку', 'Imaginea nu a putut fi procesată'],
+  'Профиль недоступен': ['Profile unavailable', 'Профіль недоступний', 'Profil indisponibil'],
+  'Комментарий удалён': ['The comment was deleted', 'Коментар видалено', 'Comentariul a fost șters'],
   'Неверная сумма': ['Invalid amount', 'Неправильна сума', 'Sumă incorectă'],
   'Не хватает персиков': ['Not enough peaches', 'Не вистачає персиків', 'Nu ai destule piersici'],
   'Нельзя отправить самому себе': ['You cannot send to yourself', 'Не можна надіслати собі', 'Nu îți poți trimite ție'],
@@ -163,7 +184,7 @@ function button(parent, name, label, on, cls = '') {
 function removeCard(c) {
   watch.unobserve(c); c.remove();
   if (current === c) current = null;
-  if (![...$('shorts').children].some(x => x.v)) source === 'saved' ? show('saved') : load();
+  if (![...$('shorts').children].some(x => x.v)) source === 'feed' ? load() : goBack();
 }
 function actions(c, box) {
   const v = c.v;
@@ -190,7 +211,7 @@ function actions(c, box) {
   button(box, 'flag', t('report'), () => { repCard = c; $('reason').value = ''; $('repMsg').textContent = ''; $('rep').showModal(); });
   const act = a => async () => {
     if (!await ask(t(a === 'ban' ? 'askBan' : 'askDel'))) return;
-    try { await post(`api/v/${v.id}/${a}`); a === 'ban' ? show(source === 'saved' ? 'saved' : 'shorts', true) : removeCard(c); } catch (e) { note(e.message); }
+    try { await post(`api/v/${v.id}/${a}`); a === 'ban' ? show('shorts', true) : removeCard(c); } catch (e) { note(e.message); }
   };
   if (admin || v.mine) button(box, 'trash', t('delete'), act('delete'));
   if (admin && !v.mine) button(box, 'ban', t('banBtn'), act('ban'));
@@ -332,9 +353,13 @@ function card(v) {
     const burst = el('div', c, '', 'burst'); burst.innerHTML = icon('heart'); burst.onanimationend = () => burst.remove();
   };
   actions(c, el('div', c, '', 'side'));
-  el('p', c, v.title); watch.observe(c);
+  const meta = el('div', c, '', 'meta'), who = el('button', meta, '', 'author');
+  who.type = 'button'; who.append(avatar(v.author)); el('span', who, nameOf(v.author.name) + (v.mine ? ` · ${t('you')}` : ''));
+  who.onclick = () => openProfile(v.author, source === 'feed' || !backFn ? () => show('shorts') : backFn);
+  if (v.title) el('p', meta, v.title);
+  watch.observe(c);
 }
-let seq = 0, source = 'feed'; // что сейчас в плеере: общая лента или избранное
+let seq = 0, source = 'feed'; // что сейчас в плеере: общая лента или список из сетки
 function clear() { report(current); sinceAd = 0; more = false; current = null; watch.disconnect(); $('shorts').replaceChildren(); $('msg').textContent = ''; }
 async function load(next = false) {
   if (next && loading) return;
@@ -347,34 +372,200 @@ async function load(next = false) {
     if (!$('shorts').children.length) $('msg').textContent = t('empty');
   } catch (e) { if (my === seq) fail(e); } finally { if (my === seq) loading = false; }
 }
-// вкладки: shorts, add, saved
+// вкладки: shorts, add, me
 function show(name, reload = false) {
-  for (const [id, n] of [['tShorts', 'shorts'], ['tAdd', 'add'], ['tFav', 'saved']]) n === name ? $(id).setAttribute('aria-current', 'page') : $(id).removeAttribute('aria-current');
+  for (const [id, n] of [['tShorts', 'shorts'], ['tAdd', 'add'], ['tMe', 'me']]) n === name ? $(id).setAttribute('aria-current', 'page') : $(id).removeAttribute('aria-current');
   report(current);
   $('shorts').querySelectorAll('video').forEach(v => v.pause());
-  $('form').hidden = name !== 'add'; $('shorts').hidden = name !== 'shorts'; $('saved').hidden = name !== 'saved'; $('msg').textContent = '';
+  pageSeq++; $('page').hidden = true; backButton(null); $('top').hidden = name !== 'shorts';
+  $('form').hidden = name !== 'add'; $('shorts').hidden = name !== 'shorts'; $('msg').textContent = '';
   if (name === 'shorts') { if (reload || source !== 'feed' || stale || !current) load(); else focusCard(current); } // возвращаемся на тот же ролик
-  else if (name === 'saved') loadSaved();
+  else if (name === 'me') openMe();
   else showLeft();
 }
-async function loadSaved() {
-  const my = ++seq; loading = false; clear(); source = 'saved'; $('saved').replaceChildren();
-  try {
-    const d = demo ? { items: [] } : await post('api/feed', { saved: true });
-    if (my !== seq || $('saved').hidden) return;
-    admin = !!d.admin;
-    d.items.forEach((v, i) => {
-      const b = el('button', $('saved')), img = el('img', b);
-      b.type = 'button'; b.setAttribute('aria-label', v.title); img.loading = 'lazy'; img.alt = ''; img.src = v.thumb;
-      b.onclick = () => { // открываем плеер с избранным на выбранном ролике
-        d.items.forEach(card); $('saved').hidden = true; $('shorts').hidden = false;
-        $('shorts').scrollTop = i * $('shorts').clientHeight;
-      };
-    });
-    if (!d.items.length) $('msg').textContent = t('favEmpty');
-  } catch (e) { if (my === seq) fail(e); }
-}
 let maxMb = 200, mineTimer, waiting = new Set();
+// ====== СЕТКА, ПРОФИЛЬ, ПОИСК ======
+const nameOf = name => name.replace(/^Гость/, t('guest'));
+function avatar(p) {
+  if (p.ava) { const img = new Image(); img.className = 'av'; img.alt = ''; img.src = p.ava; return img; }
+  const a = peach(p.seed == null ? p.id : 'preset' + p.seed); a.classList.add('av'); return a;
+}
+const short = n => n < 1000 ? String(n) : n < 1e6 ? (n / 1000).toFixed(1).replace('.0', '') + 'K' : (n / 1e6).toFixed(1).replace('.0', '') + 'M';
+function grid(box, items, back) {
+  items.forEach((v, i) => {
+    const b = el('button', box, '', 'tile2'), img = el('img', b);
+    b.type = 'button'; b.setAttribute('aria-label', v.title); img.loading = 'lazy'; img.alt = ''; img.src = v.thumb;
+    const views = el('span', b); views.innerHTML = icon('views'); views.append(short(v.views));
+    b.onclick = () => openList(items, i, back);
+  });
+}
+let pageSeq = 0, backFn = null;
+function goBack() { const f = backFn; backButton(null); f?.(); }
+function backButton(fn) {
+  backFn = fn; $('back').hidden = !fn;
+  if (W.BackButton && W.isVersionAtLeast('6.1')) fn ? W.BackButton.show() : W.BackButton.hide();
+}
+if (W.BackButton && W.isVersionAtLeast('6.1')) W.BackButton.onClick(() => { const open = document.querySelector('dialog[open]'); open ? open.close() : goBack(); });
+$('back').onclick = goBack;
+// плеер с роликами из избранного, профиля или поиска
+function openList(items, i, back) {
+  seq++; loading = false; clear(); source = 'list';
+  items.forEach(card);
+  $('page').hidden = true; $('top').hidden = true; $('shorts').hidden = false;
+  $('shorts').scrollTop = i * $('shorts').clientHeight;
+  backButton(back);
+}
+function openPage() {
+  report(current); $('shorts').querySelectorAll('video').forEach(v => v.pause());
+  for (const id of ['shorts', 'form', 'top']) $(id).hidden = true;
+  const page = $('page'); page.hidden = false; page.replaceChildren(); page.scrollTop = 0; $('msg').textContent = '';
+  return page;
+}
+let me, meTab = 'videos';
+// своя вкладка «Профиль»
+async function openMe() {
+  try {
+    me ||= demo ? { id: 'demo', name: 'Гость' } : (await api('api/me')).me;
+    if ($('tMe').getAttribute('aria-current')) openProfile(me, null);
+  } catch (e) { fail(e); }
+}
+async function openProfile(who, back) {
+  const page = openPage(), my = ++pageSeq;
+  backButton(back);
+  try {
+    const d = demo ? { items: [], stats: {}, user: who, mine: true } : await post('api/feed', { profile: who.id });
+    if (my !== pageSeq || page.hidden) return;
+    admin = !!d.admin;
+    drawProfile(page, d, back);
+  } catch (e) { if (my === pageSeq) fail(e); }
+}
+function drawProfile(page, d, back) {
+  const u = d.user, again = () => openProfile(u, back);
+  if (d.mine) me = { id: u.id, name: u.name, ava: u.ava, seed: u.seed };
+  page.replaceChildren();
+  const bar = el('div', page, '', 'pbar'); el('b', bar, nameOf(u.name));
+  if (!d.mine && admin) { const b = el('button', bar); b.type = 'button'; b.innerHTML = icon('trash'); b.setAttribute('aria-label', t('reset')); b.onclick = async () => { if (await ask(t('askReset'))) { try { await post('api/reset', { id: u.id }); again(); } catch (e) { note(e.message); } } }; }
+  const head = el('div', page, '', 'profile');
+  const pic = el(d.mine ? 'button' : 'div', head, '', 'pava'); pic.append(avatar(u));
+  if (d.mine) { pic.type = 'button'; pic.setAttribute('aria-label', t('edit')); el('span', pic, '', 'badge').innerHTML = icon('camera'); pic.onclick = () => openEdit(u, again); }
+  el('h2', head, nameOf(u.name));
+  const stats = el('div', head, '', 'stats'), num = {};
+  for (const k of d.mine ? ['following', 'followers', 'likes', 'videos'] : ['followers', 'likes', 'views', 'videos']) {
+    const own = d.mine && (k === 'following' || k === 'followers'), s = el(own ? 'button' : 'div', stats);
+    num[k] = el('b', s, short(d.stats[k] || 0)); el('small', s, t(k));
+    if (own) { s.type = 'button'; s.onclick = () => openPeople(k, back); }
+  }
+  const acts = el('div', head, '', 'acts'), main = el('button', acts); main.type = 'button';
+  if (d.mine) { main.textContent = t('edit'); main.onclick = () => openEdit(u, again); }
+  else {
+    let on = d.followed;
+    const draw = () => { main.textContent = t(on ? 'followed' : 'follow'); main.setAttribute('aria-pressed', on); };
+    main.onclick = async () => {
+      main.disabled = true;
+      try { const r = await post('api/follow', { id: u.id, on: !on }); on = r.followed; num.followers.textContent = short(r.followers); draw(); } catch (e) { note(e.message); }
+      main.disabled = false;
+    };
+    draw();
+  }
+  if (u.bio) el('p', head, u.bio, 'bio');
+  const tabs = d.mine ? el('div', page, '', 'ptabs') : null, box = el('div', page, '', 'grid'), none = el('div', page, '', 'blank');
+  let turn = 0;
+  const empty = (tab, text) => {
+    none.replaceChildren(); none.hidden = !text; if (!text) return;
+    none.innerHTML = icon(tab === 'saved' ? 'save' : 'grid'); el('p', none, text);
+    if (d.mine && tab !== 'saved') { const b = el('button', none, t('upload'), 'main'); b.type = 'button'; b.onclick = () => show('add'); }
+  };
+  const fill = async tab => {
+    const my = ++turn; box.replaceChildren(); empty(tab, '');
+    tabs?.querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === tab));
+    let items = d.items;
+    if (tab === 'saved') {
+      try { items = demo ? [] : (await post('api/feed', { saved: true })).items; } catch (e) { empty(tab, e.message); return; }
+    }
+    if (my !== turn) return;
+    // из плеера возвращаемся в ту же вкладку профиля
+    grid(box, items, () => { openProfile(u, back); });
+    if (!items.length) empty(tab, t(tab === 'saved' ? 'favEmpty' : 'empty'));
+  };
+  if (tabs) for (const [tab, ic, label] of [['videos', 'grid', 'myVideos'], ['saved', 'save', 'fav']]) {
+    const b = el('button', tabs); b.type = 'button'; b.dataset.tab = tab; b.innerHTML = icon(ic); b.setAttribute('aria-label', t(label));
+    b.onclick = () => { meTab = tab; fill(tab); };
+  }
+  fill(d.mine ? meTab : 'videos');
+}
+async function openPeople(list, back) {
+  const box = $('peopleList'); box.replaceChildren(); $('peopleTitle').textContent = t(list); $('people').showModal();
+  try {
+    const { items } = await post('api/people', { list });
+    if (!items.length) el('p', box, t('noPeople'), 'none');
+    for (const p of items) {
+      const b = el('button', box, '', 'person'); b.type = 'button'; b.append(avatar(p)); el('span', b, nameOf(p.name));
+      b.onclick = () => { $('people').close(); openProfile(p, () => openProfile(me, null)); };
+    }
+  } catch (e) { el('p', box, e.message, 'none'); }
+}
+$('peopleClose').onclick = () => $('people').close();
+
+// ---- настройка профиля ----
+let draft, editDone;
+function drawDraft() {
+  $('editAva').replaceChildren(avatar(draft.photo ? { ava: draft.photo } : { id: draft.id, ava: draft.ava, seed: draft.seed }));
+  [...$('presets').children].forEach((b, i) => b.setAttribute('aria-pressed', !draft.photo && !draft.ava && draft.seed === i));
+  $('bioN').textContent = `${$('pBio').value.length}/150`;
+}
+function openEdit(u, done) {
+  draft = { id: u.id, ava: u.ava, seed: u.seed, photo: '', peach: null }; editDone = done;
+  $('pName').value = u.ownName || ''; $('pBio').value = u.bio || ''; $('editMsg').textContent = ''; $('avaFile').value = ''; $('editSave').disabled = false;
+  if (!$('presets').children.length) {
+    for (let i = 0; i < 12; i++) {
+      const b = el('button', $('presets')); b.type = 'button'; b.append(avatar({ seed: i }));
+      b.onclick = () => { Object.assign(draft, { seed: i, peach: i, ava: '', photo: '' }); drawDraft(); };
+    }
+  }
+  drawDraft(); $('edit').showModal();
+}
+$('pBio').oninput = () => { $('bioN').textContent = `${$('pBio').value.length}/150`; };
+$('editClose').onclick = () => $('edit').close();
+// фото обрезаем до квадрата и сжимаем прямо в телефоне
+$('avaFile').onchange = () => {
+  const file = $('avaFile').files[0]; if (!file) return;
+  const img = new Image(), url = URL.createObjectURL(file);
+  img.onload = () => {
+    const side = Math.min(img.width, img.height), c = document.createElement('canvas'); c.width = c.height = 320;
+    c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 320, 320);
+    URL.revokeObjectURL(url); draft.photo = c.toDataURL('image/jpeg', .86); draft.peach = null; drawDraft();
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); $('editMsg').textContent = tr('Не удалось обработать картинку'); };
+  img.src = url;
+};
+$('editForm').onsubmit = async e => {
+  e.preventDefault(); $('editSave').disabled = true; $('editMsg').textContent = '';
+  try {
+    await post('api/profile', { name: $('pName').value, bio: $('pBio').value, ...(draft.peach != null && { peach: draft.peach }) });
+    if (draft.photo) await post('api/avatar', { data: draft.photo.split(',')[1] });
+    stale = true; $('edit').close(); editDone();
+  } catch (err) { $('editMsg').textContent = err.message; }
+  $('editSave').disabled = false;
+};
+let query = '', typing;
+function openSearch() {
+  const page = openPage(); backButton(() => show('shorts'));
+  const bar = el('div', page, '', 'searchBar'); bar.innerHTML = icon('search');
+  const input = el('input', bar); input.type = 'search'; input.value = query; input.placeholder = t('searchPh'); input.maxLength = 100; input.enterKeyHint = 'search';
+  const box = el('div', page, '', 'grid'), none = el('p', page, '', 'none');
+  const run = async () => {
+    const my = ++pageSeq; query = input.value;
+    try {
+      const d = demo ? { items: [] } : await post('api/feed', { q: query });
+      if (my !== pageSeq || page.hidden) return;
+      admin = !!d.admin; box.replaceChildren(); grid(box, d.items, openSearch); none.textContent = d.items.length ? '' : t('nothing');
+    } catch (e) { if (my === pageSeq) none.textContent = e.message; }
+  };
+  input.oninput = () => { clearTimeout(typing); typing = setTimeout(run, 300); };
+  run(); input.focus();
+}
+$('findBtn').onclick = openSearch;
+
 async function showLeft() {
   try {
     const d = await api('api/me');
@@ -402,7 +593,7 @@ async function showMine() {
     if (items.some(v => v.status === 'processing')) mineTimer = setTimeout(showMine, 5000);
   } catch { mineTimer = setTimeout(showMine, 10000); }
 }
-$('tShorts').onclick = () => show('shorts'); $('tAdd').onclick = () => show('add'); $('tFav').onclick = () => show('saved');
+$('tShorts').onclick = () => show('shorts'); $('tAdd').onclick = () => show('add'); $('tMe').onclick = () => show('me');
 document.addEventListener('visibilitychange', () => {
   const video = current?.querySelector('video');
   if (!video || $('shorts').hidden) return; // у картинки видео нет
@@ -420,39 +611,93 @@ function fit() {
 vv?.addEventListener('resize', fit); vv?.addEventListener('scroll', fit); fit();
 
 async function openComments(v) {
-  donVideo = v; comTab(false);
-  if (comId !== v.id) $('comText').value = '';
+  donVideo = v; comTab(false); drawMine();
+  $('tabCom').textContent = t('comments');
+  if (comId !== v.id) { $('comText').value = ''; setReply(null); openThreads.clear(); }
   comId = v.id; grow(); $('comList').replaceChildren(); el('p', $('comList'), '…'); $('com').showModal();
   try { const d = await api(`api/v/${v.id}/comments`); if (comId === v.id) drawComments(d.items, d.total); }
   catch (e) { if (comId === v.id) { $('comList').replaceChildren(); el('p', $('comList'), e.message); } }
 }
-function drawComments(items, total = 0) {
-  const list = $('comList'), id = comId; list.replaceChildren();
-  if (total) el('p', list, fill('total', total), 'total');
-  if (!items.length) el('p', list, t('noComments'));
-  for (const c of items) {
-    const name = c.name.replace(/^Гость/, t('guest')), box = el('div', list, '', c.peach ? 'c gift' : 'c'), head = el('small', box, c.peach ? '' : name);
-    if (c.peach) {
-      el('p', box, t('gift').replace('{name}', name).replace('{n}', c.peach));
-      const row = el('div', box, '', 'peaches');
-      for (let i = 0; i < Math.min(c.peach, 8); i++) row.append(peach(`${c.id}:${i}`));
-      if (c.peach > 8) el('b', row, `+${c.peach - 8}`);
-    } else el('p', box, c.text);
-    if (c.can) { const b = el('button', head, t('del')); b.type = 'button'; b.onclick = async () => { try { const d = await post(`api/v/${id}/comments/${c.id}`); if (comId === id) drawComments(d.items, d.total); } catch (e) { note(e.message); } }; }
-    if (c.uid && admin) { const b = el('button', head, t('ban')); b.type = 'button'; b.onclick = async () => { if (await ask(t('askBanCom'))) { try { await post(`api/ban/${c.uid}`); $('com').close(); show(source === 'saved' ? 'saved' : 'shorts', true); } catch (e) { note(e.message); } } }; }
-  }
+const openThreads = new Set();
+let replyTo = null, lastComments = [], lastTotal = 0;
+// своя аватарка рядом с полем ввода
+async function drawMine() {
+  try { me ||= demo ? null : (await api('api/me')).me; if (me) $('myAva').replaceChildren(avatar(me)); } catch {}
 }
-const grow = () => { const a = $('comText'); a.style.height = 'auto'; if (a.value) a.style.height = a.scrollHeight + 'px'; $('comSend').disabled = !a.value.trim(); };
+const ago = at => { const m = (Date.now() - at) / 60000; return m < 1 ? t('now') : m < 60 ? fill('m', Math.floor(m)) : m < 1440 ? fill('h', Math.floor(m / 60)) : fill('d', Math.floor(m / 1440)); };
+function setReply(c) {
+  replyTo = c; $('replyBar').hidden = !c;
+  $('replyText').textContent = c ? t('replying').replace('{name}', nameOf(c.name)) : '';
+}
+$('replyX').onclick = () => setReply(null);
+function drawComments(items, total = 0) {
+  const list = $('comList'), id = comId, top = list.scrollTop; list.replaceChildren();
+  lastComments = items; lastTotal = total;
+  const redraw = d => { if (comId === id) drawComments(d.items, d.total); };
+  $('tabCom').textContent = `${t('comments')} ${items.length || ''}`;
+  if (total) el('p', list, fill('total', total), 'total');
+  if (!items.length) el('p', list, t('noComments'), 'none');
+  const link = (parent, text, on, cls = '') => { const b = el('button', parent, text, cls); b.type = 'button'; b.onclick = on; return b; };
+  const row = (c, box) => {
+    const face = link(box, '', () => { $('com').close(); openProfile(c.user, source === 'feed' || !backFn ? () => show('shorts') : backFn); }, 'avb');
+    face.append(avatar(c.user));
+    const body = el('div', box, '', 'body'); el('small', body, nameOf(c.name), 'who');
+    if (c.gift !== 'peach' && PRESENTS[c.gift]) {
+      el('p', body, t('sentGift').replace('{name}', nameOf(c.name)).replace('{g}', t('g_' + c.gift)));
+      const gift = el('div', body, '', c.peach >= 500 ? 'gift rich' : 'gift');
+      gift.append(present(c.gift, c.id)); el('b', gift, `${c.peach} 🍑`);
+    } else if (c.peach) {
+      el('p', body, t('gift').replace('{name}', nameOf(c.name)).replace('{n}', c.peach));
+      const gift = el('div', body, '', 'gift');
+      for (let i = 0; i < Math.min(c.peach, 5); i++) gift.append(peach(`${c.id}:${i}`));
+      el('b', gift, `×${c.peach}`);
+    } else el('p', body, c.text);
+    const foot = el('div', body, '', 'foot'); el('span', foot, ago(c.at));
+    if (!c.peach) link(foot, t('reply'), () => { setReply(c); openThreads.add(c.to || c.id); $('comText').focus(); });
+    // удаление и бан спрятаны за тремя точками
+    if (c.can || (c.uid && admin)) {
+      const more = link(foot, '⋯', () => {
+        more.remove();
+        if (c.can) link(foot, t('del'), async () => { try { redraw(await post(`api/v/${id}/comments/${c.id}`)); } catch (e) { note(e.message); } }, 'danger');
+        if (c.uid && admin) link(foot, t('ban'), async () => { if (await ask(t('askBanCom'))) { try { await post(`api/ban/${c.uid}`); $('com').close(); show('shorts', true); } catch (e) { note(e.message); } } }, 'danger');
+      }, 'more');
+    }
+    if (!c.peach) {
+      const heart = link(box, '', async () => {
+        heart.disabled = true;
+        try { redraw(await post(`api/v/${id}/comments/${c.id}/like`)); } catch (e) { note(e.message); heart.disabled = false; }
+      }, 'cLike');
+      heart.innerHTML = icon('heart'); el('span', heart, c.likes || ''); heart.setAttribute('aria-pressed', c.liked); heart.setAttribute('aria-label', t('like'));
+    }
+  };
+  for (const c of items.filter(c => !c.to)) {
+    row(c, el('div', list, '', 'c'));
+    const replies = items.filter(r => r.to === c.id);
+    if (!replies.length) continue;
+    const open = openThreads.has(c.id);
+    if (open) for (const r of replies) row(r, el('div', list, '', 'c sub'));
+    link(list, open ? t('less') : fill('views2', replies.length), () => { open ? openThreads.delete(c.id) : openThreads.add(c.id); drawComments(lastComments, lastTotal); }, 'thread');
+  }
+  list.scrollTop = top;
+}
+const grow = () => { const a = $('comText'); a.style.height = 'auto'; if (a.value) a.style.height = a.scrollHeight + 'px'; $('comSend').disabled = !a.value.trim(); $('comSend').classList.toggle('on', !!a.value.trim()); };
 $('comText').oninput = grow;
 $('comText').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('comForm').requestSubmit(); } };
 $('comSend').onpointerdown = e => e.preventDefault(); // клавиатура не закрывается после отправки
+for (const emoji of ['🔥', '😍', '🍑', '😂', '👏', '🥵', '💯', '❤️']) {
+  const b = el('button', $('emo'), emoji); b.type = 'button'; b.onpointerdown = e => e.preventDefault();
+  b.onclick = () => { $('comText').value = ($('comText').value + emoji).slice(0, 500); grow(); };
+}
 let sending = false;
 $('comForm').onsubmit = async e => {
-  e.preventDefault(); const text = $('comText').value.trim(), id = comId; if (!text || sending) return;
+  e.preventDefault(); const text = $('comText').value.trim(), id = comId, reply = replyTo?.id; if (!text || sending) return;
   sending = true; $('comSend').disabled = true;
   try {
-    const d = await post(`api/v/${id}/comments`, { text });
-    if (comId === id) { $('comText').value = ''; drawComments(d.items, d.total); $('comList').scrollTop = $('comList').scrollHeight; }
+    const d = await post(`api/v/${id}/comments`, { text, reply });
+    if (comId === id) {
+      $('comText').value = ''; setReply(null); drawComments(d.items, d.total);
+      if (!reply) $('comList').scrollTop = $('comList').scrollHeight;
+    }
   } catch (err) { note(err.message); }
   sending = false; grow();
 };
@@ -494,8 +739,28 @@ function peach(seed) {
   return box;
 }
 
+// ====== ПОДАРКИ ======
+// цены совпадают с GIFTS на сервере
+const PRESENTS = { peach: 1, rose: 3, kiss: 5, badge: 10, lipstick: 15, heels: 25, bikini: 50, champagne: 100, ring: 200, diamond: 500, bag: 700, crown: 1000, car: 2500, yacht: 5000, castle: 10000 };
+const NAMES = {
+  ru: ['Персик', 'Роза', 'Поцелуй', '18+', 'Помада', 'Шпильки', 'Бикини', 'Шампанское', 'Кольцо', 'Бриллиант', 'Мешок денег', 'Корона', 'Болид', 'Яхта', 'Замок', '{name} отправил подарок «{g}»'],
+  en: ['Peach', 'Rose', 'Kiss', '18+', 'Lipstick', 'Heels', 'Bikini', 'Champagne', 'Ring', 'Diamond', 'Money bag', 'Crown', 'Race car', 'Yacht', 'Castle', '{name} sent a gift: {g}'],
+  uk: ['Персик', 'Троянда', 'Поцілунок', '18+', 'Помада', 'Шпильки', 'Бікіні', 'Шампанське', 'Каблучка', 'Діамант', 'Мішок грошей', 'Корона', 'Болід', 'Яхта', 'Замок', '{name} надіслав подарунок «{g}»'],
+  ro: ['Piersică', 'Trandafir', 'Sărut', '18+', 'Ruj', 'Tocuri', 'Bikini', 'Șampanie', 'Inel', 'Diamant', 'Sac cu bani', 'Coroană', 'Mașină de curse', 'Iaht', 'Castel', '{name} a trimis cadoul „{g}”']
+};
+for (const k in L) { Object.keys(PRESENTS).forEach((id, i) => { L[k]['g_' + id] = NAMES[k][i]; }); L[k].sentGift = NAMES[k].at(-1); }
+// иконки лежат в gifts.js; у отправленного подарка мягкое свечение своего цвета
+function present(id, seed) {
+  if (!GIFT_ART[id] || (id === 'peach' && seed !== 'shop')) return peach(seed);
+  const box = document.createElement('i'), img = new Image(), r = random(id + seed);
+  box.className = 'gicon';
+  if (seed !== 'shop') box.style.setProperty('--h', Math.floor(r() * 360));
+  img.src = 'data:image/webp;base64,' + GIFT_ART[id]; img.alt = ''; box.append(img);
+  return box;
+}
+
 // ====== ПЕРСИКИ ======
-let donVideo, wallet, amount = 5, donSeq = 0;
+let donVideo, wallet, amount = 1, giftId = 'peach', donSeq = 0;
 const fill = (key, n) => t(key).replace('{n}', n);
 function comTab(donate) {
   $('tabCom').setAttribute('aria-selected', !donate); $('tabDon').setAttribute('aria-selected', donate);
@@ -506,37 +771,49 @@ $('tabCom').onclick = () => comTab(false); $('tabDon').onclick = () => comTab(tr
 function paintWallet() {
   $('bal').textContent = wallet ? wallet.balance : '…';
   $('onVideo').textContent = fill('onVideo', donVideo.peaches || 0);
-  $('give').hidden = donVideo.mine;
-  for (const b of $('chips').children) b.setAttribute('aria-pressed', Number(b.textContent) === amount);
+  $('give').style.visibility = donVideo.mine ? 'hidden' : '';
+  $('sendPeach').hidden = !!donVideo.mine;
+  for (const b of $('chips').children) b.setAttribute('aria-pressed', (b.dataset.g || '') === giftId);
   $('sendPeach').disabled = !wallet || !(amount >= 1);
   $('sendN').textContent = amount >= 1 ? amount : '';
 }
+function topView(on) { $('topView').hidden = !on; $('giveView').hidden = on; }
 async function loadWallet() { wallet = await api('api/wallet'); paintWallet(); return wallet; }
 async function openDonate() {
-  donSeq++; $('donMsg').textContent = ''; $('buyBox').hidden = true; $('refBox').hidden = true; $('custom').value = ''; paintWallet();
+  donSeq++; $('donMsg').textContent = ''; topView(false); $('refBox').hidden = true; $('custom').value = ''; $('custom').hidden = true; giftId = 'peach'; amount = 1; paintWallet();
   if (demo) return;
   try {
     await loadWallet();
     $('refText').textContent = fill('refText', wallet.bonus); $('invited').textContent = fill('invited', wallet.invited); $('refLink').textContent = wallet.link;
   } catch (e) { $('donMsg').textContent = e.message; }
 }
-for (const n of [1, 5, 10, 50]) { const b = el('button', $('chips'), n); b.type = 'button'; b.onclick = () => { amount = n; $('custom').value = ''; paintWallet(); }; }
+for (const [id, n] of Object.entries(PRESENTS)) {
+  const b = el('button', $('chips')); b.type = 'button'; b.dataset.g = id; b.append(present(id, 'shop'));
+  el('span', b, t('g_' + id), 'gname').dataset.i = 'g_' + id;
+  const price = el('small', b), img = el('img', price); img.src = 'peach.svg'; img.alt = ''; price.append(String(n));
+  b.onclick = () => { giftId = id; amount = n; $('custom').value = ''; $('custom').hidden = true; paintWallet(); };
+}
+{ // своя сумма персиками
+  const b = el('button', $('chips')); b.type = 'button'; el('span', b, '⋯', 'dots'); el('span', b, t('custom'), 'gname').dataset.i = 'custom';
+  b.onclick = () => { giftId = ''; $('custom').hidden = false; amount = Math.floor(Number($('custom').value)) || 0; paintWallet(); $('custom').focus(); };
+}
 $('custom').oninput = () => { amount = Math.floor(Number($('custom').value)) || 0; paintWallet(); };
 $('sendPeach').onclick = async () => {
   const v = donVideo, n = amount;
-  if (wallet.balance < n) { $('donMsg').textContent = t('low'); $('buyBox').hidden = false; return; }
+  if (wallet.balance < n) { $('donMsg').textContent = t('low'); topView(true); return; }
   $('sendPeach').disabled = true;
   try {
-    const d = await post(`api/v/${v.id}/donate`, { amount: n });
+    const gift = giftId || undefined, d = await post(`api/v/${v.id}/donate`, { amount: n, gift });
     v.peaches = d.peaches; wallet.balance = d.balance; $('donMsg').textContent = t('sent'); W.HapticFeedback?.notificationOccurred('success');
-    paintWallet(); showGift(v, n);
+    paintWallet(); showGift(v, n, gift);
   } catch (e) { $('donMsg').textContent = e.message; }
   paintWallet();
 };
-$('openStars').onclick = () => { $('buyBox').hidden = !$('buyBox').hidden; $('refBox').hidden = true; };
-$('openRefs').onclick = () => { $('refBox').hidden = !$('refBox').hidden; $('buyBox').hidden = true; };
+$('openStars').onclick = () => { $('donMsg').textContent = ''; topView(true); };
+$('topBack').onclick = () => { $('donMsg').textContent = ''; topView(false); };
+$('openRefs').onclick = () => { $('refBox').hidden = !$('refBox').hidden; if (!$('refBox').hidden) $('refBox').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };
 for (const n of [10, 50, 100, 500]) {
-  const b = el('button', $('packs')); b.type = 'button'; b.innerHTML = `${n} <img src="peach.svg" alt="">`; el('small', b, `${n} ★`);
+  const b = el('button', $('packs')); b.type = 'button'; b.innerHTML = `<img src="peach.svg" alt=""><b>${n}</b>`; el('small', b, `${n} ★`);
   b.onclick = () => buy(n);
 }
 $('buyOwn').onclick = () => buy(Math.floor(Number($('ownBuy').value)));
@@ -562,14 +839,23 @@ $('copyRef').onclick = async () => {
 $('shareRef').onclick = () => { if (wallet?.link) openLink(`https://t.me/share/url?url=${encodeURIComponent(wallet.link)}&text=${encodeURIComponent(t('shareText'))}`); };
 
 // после отправки: фейерверк из персиков и запись в комментариях
-async function showGift(v, n) {
+async function showGift(v, n, gift) {
   comTab(false);
   try {
     const d = await api(`api/v/${v.id}/comments`);
     if (comId !== v.id) return;
     drawComments(d.items, d.total); $('comList').scrollTop = $('comList').scrollHeight;
     const mine = d.items.filter(c => c.peach).at(-1), fx = el('div', $('com'), '', 'fx');
-    for (let i = 0; i < Math.min(n, 12); i++) {
+    if (gift && gift !== 'peach') {
+      // большой подарок, расходящиеся искры и плашка «кто что отправил», как в прямых эфирах
+      const stage = el('div', fx, '', n >= 500 ? 'stage rich' : 'stage'); stage.style.setProperty('--h', Math.floor(random(String(mine?.id))() * 360));
+      for (let i = 0; i < 14; i++) el('b', stage).style.cssText = `--a:${i * 360 / 14}deg;animation-delay:${0.15 + (i % 3) * 0.08}s`;
+      stage.append(present(gift, mine?.id));
+      const banner = el('div', fx, '', 'banner');
+      if (mine) banner.append(avatar(mine.user));
+      const text = el('div', banner); el('strong', text, mine ? nameOf(mine.name) : ''); el('small', text, t('g_' + gift));
+      banner.append(present(gift, 'shop')); el('em', banner, `${n} 🍑`);
+    } else for (let i = 0; i < Math.min(n, 12); i++) {
       const s = el('span', fx); s.style.cssText = `left:${(i * 37 + 8) % 80}%;top:${18 + (i * 23) % 55}%;animation-delay:${i * 0.09}s`;
       s.append(peach(`${mine?.id}:${i}`));
     }
