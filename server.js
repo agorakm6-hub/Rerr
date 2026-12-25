@@ -2,6 +2,7 @@
 const http = require('http'), https = require('https'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { spawn } = require('child_process');
 const zlib = require('zlib');
+const { Readable } = require('stream');
 const TERMS = require('./public/terms');
 try { process.loadEnvFile(path.join(__dirname, '.env')); } catch {}
 const BOT_TOKEN = process.env.BOT_TOKEN || '';
@@ -12,14 +13,15 @@ const WEBHOOK_PATH = `/bot${BOT_TOKEN}`;
 const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || crypto.randomBytes(24).toString('hex');
 const ADMIN_ID = process.env.ADMIN_ID || '6811074441';
 const FFMPEG = process.env.FFMPEG_PATH || require('ffmpeg-static');
-const MAX_FILE = Number(process.env.MAX_FILE_MB || 500) * 1048576, CHUNK = 4 * 1048576, MAX_SEC = 3 * 60;
+const MAX_FILE = Number(process.env.MAX_FILE_MB || 200) * 1048576, CHUNK = 4 * 1048576, MAX_SEC = 3 * 60;
+const MAX_STORAGE = Number(process.env.MAX_STORAGE_GB || 1000) * 1e9; // предохранитель общего объёма
 
 const store = require('./store');
 const { MEDIA, TMP } = store;
 let db, timer;
 const flush = () => { clearTimeout(timer); timer = null; return store.persist(db).catch(e => { console.error('save:', e.message); save(5000); }); };
-const save = (ms = 500) => { timer ||= setTimeout(flush, ms); };
-process.on('SIGTERM', () => flush().finally(() => process.exit(0)));
+const save = (ms = 15000) => // пачками: каждая запись — это файл в канале { timer ||= setTimeout(flush, ms); };
+process.on('SIGTERM', () => (db ? flush() : Promise.resolve()).then(() => store.close()).finally(() => process.exit(0)));
 process.on('uncaughtException', e => console.error('Uncaught Exception:', e));
 process.on('unhandledRejection', e => console.error('Unhandled Rejection:', e));
 
@@ -51,7 +53,7 @@ async function sendEmoji(chat_id, e, rest = '', extra = {}) {
 }
 
 // ====== УДАЛЕНИЕ И БАН ======
-const filesOf = v => [...new Set([v.file, v.thumb].filter(Boolean))];
+const filesOf = v => [...new Set([v.file, v.thumb, v.raw].filter(Boolean))];
 const dropFiles = v => Promise.all(filesOf(v).map(f => store.del(f).catch(e => console.error('delete:', e.message))));
 function removeVideo(v) {
   const i = db.videos.indexOf(v);
@@ -76,10 +78,9 @@ async function sendReport(v, by, reason) {
   const link = fileUrl(v.file, 7 * 864e5, true);
   const caption = `🚩 Жалоба: ${v.title}\nАвтор: ${v.owner}\nОт: ${by}\nПричина: ${reason}\nПолный файл (7 дней): ${link}`.slice(0, 1024);
   let file = path.join(MEDIA, v.file), clip, copy;
-  if (store.remote) {
+  if (!fs.existsSync(file)) {
     copy = path.join(TMP, 'r-' + v.file);
-    file = await fetch(link).then(async r => { if (!r.ok) throw new Error(r.status); await require('stream/promises').pipeline(r.body, fs.createWriteStream(copy)); return copy; })
-      .catch(e => { console.error('report file:', e.message); return null; });
+    file = await store.get(v.file, copy).then(() => copy, e => { console.error('report file:', e.message); return null; });
   }
   if (file && v.kind === 'video' && fs.statSync(file).size > 49e6) {
     clip = path.join(TMP, v.id + '-clip.mp4');
@@ -118,6 +119,7 @@ async function onUpdate(u) {
     if (isAdmin(m.from.id)) {
       if (cmd === '/add') { adDraft = true; draft = null; return say(m.chat.id, 'Пришлите видео или картинку до 20 МБ. Подпись покажется на рекламе, а ссылка или @username из неё станет кнопкой. Отмена: /cancel'); }
       if (cmd === '/delete') return listAds(m.chat.id);
+      if (cmd === '/migrate') { migrateFiles(m.chat.id).catch(e => console.error('migrate:', e.message)); return; }
       if (cmd === '/fix') { queue = queue.then(() => fixVideos(m.chat.id)).catch(e => console.error(e)); return; }
       if (adDraft && pickMedia(m)) { adDraft = false; queue = queue.then(() => addAd(m.chat.id, m)).catch(e => console.error(e)); return; }
       if (cmd === '/send') {
@@ -302,11 +304,7 @@ async function fixVideos(chat) {
   for (const v of list) {
     const src = path.join(TMP, 'fix-' + v.id), name = `${v.id}-f.mp4`, out = path.join(TMP, 'out-' + name);
     try {
-      if (store.remote) {
-        const r = await fetch(fileUrl(v.file, 36e5, true));
-        if (!r.ok) throw new Error('download ' + r.status);
-        await require('stream/promises').pipeline(r.body, fs.createWriteStream(src));
-      } else await fs.promises.copyFile(path.join(MEDIA, v.file), src);
+      await store.get(v.file, src);
       const info = await probe(src);
       if (playable(info)) continue;
       await encodeVideo(src, info, out);
@@ -321,44 +319,86 @@ async function fixVideos(chat) {
 }
 // h264/aac только перепаковываем (быстро), остальное перекодируем
 function encodeVideo(src, info, dest) {
-  const heavy = fs.statSync(src).size * 8 / info.sec > Number(process.env.TRANSCODE_OVER_MBPS || 6) * 1e6; // тяжёлое сжимаем, чтобы экономить место
+  const heavy = fs.statSync(src).size * 8 / info.sec > Number(process.env.TRANSCODE_OVER_MBPS || 12) * 1e6; // тяжёлое сжимаем, чтобы экономить место
   const copy = !heavy && playable(info);
   return run(['-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0?', ...(copy ? ['-c', 'copy']
-    : ['-c:v', 'libx264', '-preset', 'superfast', '-crf', '24', '-pix_fmt', 'yuv420p', '-vf', "scale='if(gt(iw,ih),trunc(min(1280,iw)/2)*2,-2)':'if(gt(iw,ih),-2,trunc(min(1280,ih)/2)*2)'", '-c:a', 'aac', '-threads', '2']),
+    : ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p', '-vf', "scale='if(gt(iw,ih),trunc(min(1280,iw)/2)*2,-2)':'if(gt(iw,ih),-2,trunc(min(1280,ih)/2)*2)'", '-c:a', 'aac', '-threads', '2']),
     '-map_metadata', '-1', '-movflags', '+faststart', dest]);
 }
-async function processUpload(u) {
-  const v = find(u.id); if (!v) return;
-  const src = path.join(TMP, u.id), out = f => path.join(TMP, 'out-' + f);
+const tell = (uid, text) => { if (!db.banned[uid]) say(uid, text); };
+function failVideo(v, e) {
+  console.error('process:', v.id, e.message);
+  dropFiles(v);
+  delete v.raw; delete v.file; delete v.thumb;
+  Object.assign(v, { ready: false, bytes: 0, failed: e.message.startsWith('Видео') ? 'long' : e.message.startsWith('Файл') ? 'bad' : 'err', failedAt: Date.now() });
+  db.ups[v.owner] = (db.ups[v.owner] || []).slice(0, -1); // неудачная загрузка не тратит лимит
+  save();
+  const t = T[db.lang[v.owner]] || T.ru;
+  tell(v.owner, `${t.failed} «${v.title}»: ${t[v.failed]}`);
+  if (!isAdmin(v.owner)) say(ADMIN_ID, `⚠️ Не опубликовалось: ${v.title}\nАвтор: ${v.owner}\nПричина: ${e.message.slice(0, 300)}`);
+}
+async function processUpload(id) {
+  const v = find(id); if (!v || v.ready || v.failed) return;
+  const src = path.join(TMP, v.id), out = f => path.join(TMP, 'out-' + f);
+  let again = false, made = [];
   try {
+    v.tries = (v.tries || 0) + 1;
+    await flush(); // счётчик переживает падение сервера
+    if (v.tries > 3) throw new Error('не обработалось за 3 попытки');
+    if (!fs.existsSync(src)) await store.get(v.raw, src);
     const info = await probe(src);
     if (!info.video) throw new Error('Файл не похож на фото или видео');
-    if (v.kind === 'photo') {
-      v.file = v.id + '.jpg';
-      await run(['-y', '-i', src, '-frames:v', '1', '-vf', "scale='min(1600,iw)':-2", '-map_metadata', '-1', out(v.file)]);
-      v.thumb = v.file;
-    } else {
-      if (!info.sec || info.sec > MAX_SEC + 1) throw new Error('Видео длиннее 3 минут');
-      v.sec = Math.round(info.sec); v.short = true;
-      v.file = v.id + '.mp4';
-      await encodeVideo(src, info, out(v.file));
-      v.thumb = v.id + '.jpg';
-      await run(['-y', '-ss', String(Math.min(1, info.sec / 2)), '-i', out(v.file), '-frames:v', '1', '-vf', 'scale=480:-2', out(v.thumb)]);
-    }
-    for (const f of filesOf(v)) await store.put(f, out(f));
-    if (!find(v.id)) return dropFiles(v); // удалили, пока обрабатывался
-    v.ready = true; save();
+    if (!info.sec || info.sec > MAX_SEC + 1) throw new Error('Видео длиннее 3 минут');
+    v.sec = Math.round(info.sec); v.short = true;
+    v.file = v.id + '.mp4'; v.thumb = v.id + '.jpg';
+    made = [v.file, v.thumb];
+    await encodeVideo(src, info, out(v.file));
+    await run(['-y', '-ss', String(Math.min(1, info.sec / 2)), '-i', out(v.file), '-frames:v', '1', '-vf', 'scale=480:-2', out(v.thumb)]);
+    for (const f of made) await store.put(f, out(f));
+    if (!find(v.id)) return Promise.all(made.map(f => store.del(f))); // удалили, пока обрабатывался
+    const raw = v.raw;
+    v.bytes = made.reduce((n, f) => n + fs.statSync(out(f)).size, 0);
+    v.ready = true; v.at = Date.now(); delete v.raw; delete v.tries;
+    await flush();
+    if (raw) store.del(raw).catch(e => console.error('delete:', e.message));
+    tell(v.owner, `✅ «${v.title}»`);
     if (process.env.NOTIFY_UPLOADS !== '0' && !isAdmin(v.owner))
-      say(ADMIN_ID, `🆕 ${v.title}\nАвтор: ${v.owner}\n${fileUrl(v.file, 864e5, true)}`, { reply_markup: modButtons(v) });
+      say(ADMIN_ID, `🆕 Опубликован: ${v.title}\nАвтор: ${v.owner}\n${fileUrl(v.file, 864e5, true)}`, { reply_markup: modButtons(v) });
   } catch (e) {
-    console.error('process:', e.message);
-    removeVideo(v);
-    const t = T[db.lang[u.owner]] || T.ru;
-    if (!db.banned[u.owner]) say(u.owner, `${t.failed} «${v.title}»: ${e.message.startsWith('Видео') ? t.long : e.message.startsWith('Файл') ? t.bad : t.err}`);
-  } finally { for (const f of [src, ...filesOf(v).map(out)]) fs.rmSync(f, { force: true }); }
+    if (!find(v.id)) return;
+    const userFault = /^(Видео|Файл)/.test(e.message);
+    // сбой сети или хранилища: исходник не выбрасываем, пробуем ещё раз
+    if (!userFault && v.tries < 3 && (v.raw || fs.existsSync(src))) {
+      again = true; console.error('process, повтор:', v.id, e.message);
+      setTimeout(() => enqueue(v.id), Number(process.env.RETRY_MS || 60000));
+    } else failVideo(v, e);
+  } finally {
+    for (const f of made.map(out)) fs.rmSync(f, { force: true });
+    if (!again) fs.rmSync(src, { force: true });
+  }
 }
 let queue = Promise.resolve(); // по одному, чтобы не забить память
-const enqueue = u => { queue = queue.then(() => processUpload(u)).catch(e => console.error(e)); };
+const enqueue = id => { queue = queue.then(() => processUpload(id)).catch(e => console.error(e)); };
+
+// /migrate: перенести файлы из Backblaze B2 в R2
+let migrating = false;
+async function migrateFiles(chat) {
+  if (!store.canMigrate) return say(chat, 'Для переноса нужны и R2_*, и старые B2_* переменные.');
+  if (migrating) return say(chat, 'Перенос уже идёт.');
+  migrating = true;
+  let ok = 0, bad = 0, why = '';
+  try {
+    await say(chat, 'Переношу файлы из B2 в R2…');
+    for (const v of [...db.videos.filter(v => v.ready), ...db.ads]) {
+      try {
+        let bytes = 0;
+        for (const f of new Set([v.file, v.thumb])) bytes += await store.migrate(f);
+        v.bytes = bytes; ok++; save();
+      } catch (e) { bad++; why = e.message; console.error('migrate:', v.id, e.message); }
+    }
+  } finally { migrating = false; }
+  await say(chat, `Перенесено: ${ok}, ошибок: ${bad}.` + (bad ? ` Последняя: ${why}. Если это лимит B2, повторите /migrate после 00:00 GMT.` : ''));
+}
 
 // ====== УМНАЯ ЛЕНТА ======
 // db.hist[uid][videoId] = [доля досмотра или null, когда смотрел]
@@ -391,6 +431,7 @@ function score(v, liking) {
   const own = traits(v).reduce((s, k) => s + (liking.get(k) || 0), 0);
   return finish + liked * 0.6 + fresh * 0.5 + Math.tanh(own / 3) * 0.8
     + (plays < 10 ? 0.3 : 0)    // новым роликам даём показаться
+    + (Date.now() - v.at < 6 * 3600e3 ? 1.5 : 0) // только что опубликованные — в начало ленты
     + Math.random() * 0.15;     // чтобы лента не была каждый раз одинаковой
 }
 function feed(uid, exclude) {
@@ -475,20 +516,29 @@ async function readBody(req, max) {
   for await (const c of req) { if ((n += c.length) > max) throw Object.assign(new Error('Слишком большой запрос'), { code: 413 }); parts.push(c); }
   return Buffer.concat(parts);
 }
-// в B2 файл отдаётся напрямую по подписанной ссылке, локально через /media
-const fileUrl = (file, ms, absolute) => store.remote ? store.link(file, Math.min(Math.round((ms || 432e5) / 1000), 604800)) : (absolute ? EXTERNAL_URL + '/' : '') + signed(file, ms);
+// файлы отдаются через /media по подписанной ссылке: из кэша на диске или прямо из канала
+const fileUrl = (file, ms, absolute) => (absolute ? EXTERNAL_URL + '/' : '') + signed(file, ms);
 const json = async req => JSON.parse((await readBody(req, 16000)).toString() || '{}');
 const TYPES = { '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml' };
-function media(req, res, url) {
+async function media(req, res, url) {
   const file = path.basename(url.pathname), e = url.searchParams.get('e'), full = path.join(MEDIA, file);
-  if (url.searchParams.get('s') !== sign(file, e) || Date.now() > Number(e) || !fs.existsSync(full)) return send(res, 403, {});
-  const size = fs.statSync(full).size, m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+  if (url.searchParams.get('s') !== sign(file, e) || Date.now() > Number(e)) return send(res, 403, {});
+  let size, stream;
+  if (fs.existsSync(full)) { size = fs.statSync(full).size; stream = (a, b) => fs.createReadStream(full, { start: a, end: b }); }
+  else {
+    const o = await store.open(file);
+    if (!o) return send(res, 404, {});
+    size = o.size; stream = (a, b) => Readable.from(o.read(a, b));
+  }
+  const m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
   let from = 0, to = size - 1;
   if (m && (m[1] || m[2])) { if (m[1]) { from = +m[1]; if (m[2]) to = Math.min(+m[2], to); } else from = Math.max(size - +m[2], 0); }
   if (from > to) { res.writeHead(416, { 'content-range': `bytes */${size}` }); return res.end(); }
   res.writeHead(m ? 206 : 200, { 'content-type': TYPES[path.extname(file)], 'accept-ranges': 'bytes', 'content-length': to - from + 1,
     'cache-control': 'private, max-age=3600', ...(m && { 'content-range': `bytes ${from}-${to}/${size}` }) });
-  fs.createReadStream(full, { start: from, end: to }).on('error', () => res.destroy()).pipe(res);
+  const body = stream(from, to).on('error', err => { console.error('media:', err.message); res.destroy(); });
+  res.on('close', () => body.destroy());
+  body.pipe(res);
 }
 
 const uploads = new Map(); // id -> { owner, size, got, at, busy }
@@ -507,7 +557,12 @@ async function handleApi(req, res, url) {
   const uid = user.id, admin = isAdmin(uid), post = req.method === 'POST';
   const [, , root, id, action, sub] = url.pathname.split('/');
 
-  if (root === 'me') return send(res, 200, { lang: db.lang[uid] || null, ...quota(uid) });
+  if (root === 'me') return send(res, 200, { lang: db.lang[uid] || null, maxMb: MAX_FILE / 1048576, ...quota(uid) });
+  if (root === 'mine') {
+    const items = db.videos.filter(v => v.owner === uid).sort((a, b) => b.at - a.at).slice(0, 20).map(v => ({ id: v.id, title: v.title,
+      status: v.ready ? (v.hidden ? 'hidden' : 'ready') : v.failed ? 'failed' : 'processing', reason: v.failed, thumb: v.ready ? fileUrl(v.thumb) : '' }));
+    return send(res, 200, { items });
+  }
   if (root === 'wallet') {
     const name = await loadBotName();
     return send(res, 200, { balance: balance(uid), bonus: REF_BONUS, invited: Object.values(db.refs).filter(by => by === String(uid)).length,
@@ -537,6 +592,8 @@ async function handleApi(req, res, url) {
     const q = quota(uid);
     if (q.left === 0) return send(res, 429, { error: 'limit', limit: q.limit });
     if ([...uploads.values()].filter(u => u.owner === uid).length >= 3) for (const [k, u] of uploads) if (u.owner === uid && !u.busy) dropUpload(k);
+    const used = [...db.videos, ...db.ads].reduce((n, v) => n + (v.bytes || 0), 0) + [...uploads.values()].reduce((n, u) => n + u.size, 0);
+    if (used + size > MAX_STORAGE) return send(res, 507, { error: 'На сервере нет места' });
     const disk = fs.statfsSync(TMP);
     if (disk.bavail * disk.bsize < size * 2 + 200e6) return send(res, 507, { error: 'На сервере нет места' });
     const vid = crypto.randomUUID();
@@ -546,6 +603,8 @@ async function handleApi(req, res, url) {
   }
   if (root === 'upload') {
     const u = uploads.get(id);
+    // повторный «done» после обрыва связи: ролик уже принят
+    if (!u && post && action === 'done' && find(id)?.owner === uid) return send(res, 200, {});
     if (!u || u.owner !== uid) return send(res, 404, { error: 'Загрузка не найдена, начните заново' });
     if (req.method === 'PUT') { // части можно слать параллельно и в любом порядке
       const offset = Number(url.searchParams.get('offset'));
@@ -569,8 +628,14 @@ async function handleApi(req, res, url) {
       if (q.left === 0) { dropUpload(id); return send(res, 429, { error: 'limit', limit: q.limit }); }
       db.ups[uid] = [...(db.ups[uid] || []).filter(at => Date.now() - at < DAY), Date.now()];
       uploads.delete(id);
-      db.videos.push({ id, owner: uid, ...u.meta, ready: false, hidden: false, views: 0, likes: [], comments: [], at: Date.now() });
-      save(); enqueue(u);
+      const v = { id, owner: uid, ...u.meta, ready: false, hidden: false, bytes: u.size, views: 0, likes: [], comments: [], at: Date.now() };
+      db.videos.push(v);
+      await flush();
+      // исходник сразу в хранилище: перезапуск сервера больше не теряет ролик
+      try { await store.put('raw-' + id, path.join(TMP, id)); v.raw = 'raw-' + id; await flush(); }
+      catch (e) { console.error('raw:', e.message); }
+      if (!isAdmin(uid)) say(ADMIN_ID, `⏳ Новая загрузка: ${v.title}\nАвтор: ${uid}\nИдёт обработка.`);
+      enqueue(id);
       return send(res, 200, {});
     }
   }
@@ -644,6 +709,8 @@ async function handleApi(req, res, url) {
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   const fail = e => { console.error(e.message); send(res, e.code === 413 ? 413 : 500, { error: 'Ошибка сервера' }); };
+  if (url.pathname === '/health') return send(res, 200, { status: 'ok', uptime: process.uptime() });
+  if (!db && (req.method === 'POST' || /^\/(api|media)\//.test(url.pathname))) return send(res, 503, { error: 'Сервер запускается, подождите минуту' });
   if (req.method === 'POST' && req.url === WEBHOOK_PATH) {
     if (req.headers['x-telegram-bot-api-secret-token'] !== WEBHOOK_SECRET) { send(res, 401, { ok: false }); return req.destroy(); }
     return readBody(req, 2 * 1048576).then(async b => {
@@ -652,9 +719,8 @@ const server = http.createServer((req, res) => {
       send(res, 200, { ok: true }); return onUpdate(update);
     }).catch(fail);
   }
-  if (url.pathname === '/health') return send(res, 200, { status: 'ok', uptime: process.uptime() });
   if (url.pathname.startsWith('/api/')) return handleApi(req, res, url).catch(fail);
-  if (url.pathname.startsWith('/media/')) return media(req, res, url);
+  if (url.pathname.startsWith('/media/')) return media(req, res, url).catch(fail);
   const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
   if (!['index.html', 'app.js', 'terms.js', 'peach.svg'].includes(name)) return send(res, 404, {});
   const gzip = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
@@ -663,20 +729,24 @@ const server = http.createServer((req, res) => {
   (gzip ? file.pipe(zlib.createGzip()) : file).pipe(res);
 });
 server.requestTimeout = 0;
-const start = async () => {
-  db = await store.load();
-  for (const v of db.videos.filter(v => !v.ready)) removeVideo(v); // обработка прервана перезапуском
-  server.listen(PORT, async () => {
+const start = () => server.listen(PORT, async () => {
   console.log(`✅ Сервер на порту ${PORT}`);
+  // на Render старая копия ещё работает: ждём, чтобы одна сессия не была подключена дважды
+  await pause(Number(process.env.TG_START_DELAY ?? (process.env.RENDER ? 90 : 0)) * 1000);
+  db = await store.load().catch(e => { console.error('❌ Старт:', e.message); process.exit(1); });
+  for (const v of db.videos.filter(v => v.failed && Date.now() - v.failedAt > DAY)) removeVideo(v);
+  // обработка прервана перезапуском: продолжаем из исходника в хранилище
+  const pending = db.videos.filter(v => !v.ready && !v.failed);
+  for (const v of pending) v.raw ? enqueue(v.id) : failVideo(v, new Error('исходник потерян при перезапуске'));
+  console.log('✅ База загружена');
   await loadEmoji();
   await setMenu();
   await loadBotName();
   const r = await api('setWebhook', { url: EXTERNAL_URL + WEBHOOK_PATH, secret_token: WEBHOOK_SECRET, allowed_updates: ['message', 'callback_query', 'pre_checkout_query'] });
   if (r.ok) console.log('✅ Webhook установлен');
   keepAliveLoop(); heartbeatLoop();
-  });
-};
-start().catch(e => { console.error('❌ Старт:', e.message); process.exit(1); });
+});
+start();
 
 // ====== АНТИ-СЛИП (как в chat.js) ======
 async function keepAliveLoop() {
