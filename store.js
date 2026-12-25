@@ -9,8 +9,8 @@ const remoteOn = !!E.TG_SESSION;
 if (E.RENDER && !remoteOn) throw new Error('Заполни TG_API_ID, TG_API_HASH, TG_SESSION в настройках Render');
 
 const PREFIX = E.TG_DB_NAME || 'RedPeachBd', KEEP = 5, CACHE_MAX = Number(E.CACHE_MB || 1000) * 1048576;
-const TABLES = { users: ['adults', 'lang', 'users'], bans: ['banned'], bank: ['bal', 'pays', 'refs'], videos: ['videos'], stats: ['hist', 'ups'], ads: ['ads'] };
-const empty = () => ({ adults: {}, banned: {}, lang: {}, users: {}, ups: {}, hist: {}, ads: [], bal: {}, pays: {}, refs: {}, videos: [] });
+const TABLES = { users: ['adults', 'lang', 'users', 'prof', 'subs'], bans: ['banned'], bank: ['bal', 'pays', 'refs'], videos: ['videos'], stats: ['hist', 'ups'], ads: ['ads'] };
+const empty = () => ({ adults: {}, banned: {}, lang: {}, users: {}, ups: {}, hist: {}, ads: [], bal: {}, pays: {}, refs: {}, prof: {}, subs: {}, videos: [] });
 
 let client, Api, bigInt;
 const channels = {}, files = new Map(), versions = {}, saved = {}, msgs = new Map();

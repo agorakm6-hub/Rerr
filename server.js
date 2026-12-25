@@ -67,7 +67,12 @@ function ban(uid) {
   if (isAdmin(uid)) return false;
   db.banned[uid] = Date.now();
   for (const v of db.videos.filter(v => String(v.owner) === String(uid))) removeVideo(v);
-  for (const v of db.videos) v.comments = v.comments.filter(c => String(c.uid) !== String(uid));
+  for (const v of db.videos) {
+    v.comments = v.comments.filter(c => String(c.uid) !== String(uid));
+    v.comments = v.comments.filter(c => !c.to || v.comments.some(p => p.id === c.to));
+  }
+  dropAvatar(db.prof[uid]); delete db.prof[uid]; delete db.subs[uid];
+  for (const u in db.subs) db.subs[u] = db.subs[u].filter(x => x !== String(uid));
   for (const [id, u] of uploads) if (String(u.owner) === String(uid)) dropUpload(id);
   save(); return true;
 }
@@ -215,6 +220,8 @@ function sendTerms(chat_id, lang) {
 const ADMIN_PEACHES = 67, REF_BONUS = 5, MAX_PEACHES = 10000;
 const balance = uid => isAdmin(uid) ? ADMIN_PEACHES : db.bal[uid] || 0; // у админа тестовые, не кончаются
 const addPeaches = (uid, n) => { if (!isAdmin(uid)) db.bal[uid] = (db.bal[uid] || 0) + n; };
+// подарки и их цена в персиках (такой же список в public/app.js)
+const GIFTS = { peach: 1, rose: 3, kiss: 5, badge: 10, lipstick: 15, heels: 25, bikini: 50, champagne: 100, ring: 200, diamond: 500, bag: 700, crown: 1000, car: 2500, yacht: 5000, castle: 10000 };
 const validAmount = n => Number.isInteger(n) && n >= 1 && n <= MAX_PEACHES;
 let botName = '';
 const loadBotName = async () => botName ||= (await api('getMe', {})).result?.username || '';
@@ -573,7 +580,38 @@ function dropUpload(id) { uploads.delete(id); fs.rmSync(path.join(TMP, id), { fo
 setInterval(() => { for (const [id, u] of uploads) if (Date.now() - u.at > 6 * 3600e3) dropUpload(id); }, 600000).unref();
 
 const nick = uid => 'Гость ' + (hmac(BOT_TOKEN, 'nick' + uid).readUInt32BE() % 9000 + 1000);
-const view = (v, uid) => ({ id: v.id, kind: v.kind, title: v.title, desc: v.desc, tags: v.tags, sec: v.sec, short: v.short, views: v.views,
+// публичный номер профиля: по нему нельзя узнать Telegram ID
+const pid = uid => hmac(BOT_TOKEN, 'profile' + uid).toString('hex').slice(0, 16);
+const person = uid => {
+  const p = db.prof[uid] || {};
+  return { id: pid(uid), name: p.name || nick(uid), ava: p.ava ? fileUrl(p.ava) : '', seed: p.peach ?? null };
+};
+const byPid = id => [...new Set([db.adults, db.users, db.prof].flatMap(Object.keys).concat(db.videos.map(v => String(v.owner))))].find(u => pid(u) === id);
+const followers = uid => Object.keys(db.subs).filter(u => db.subs[u].includes(String(uid)));
+const clean = s => String(s || '').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim();
+// профиль целиком: чужим не отдаём подписки и избранное
+function profile(owner, uid, admin) {
+  const list = db.videos.filter(v => v.ready && !v.hidden && v.kind === 'video' && String(v.owner) === String(owner)).reverse();
+  const sum = f => list.reduce((a, v) => a + f(v), 0), mine = String(owner) === String(uid), p = db.prof[owner] || {};
+  return { admin, mine, user: { ...person(owner), bio: p.bio || '', ownName: p.name || '' }, followed: !!db.subs[uid]?.includes(String(owner)),
+    stats: { videos: list.length, views: sum(v => v.views), likes: sum(v => v.likes.length), followers: followers(owner).length, ...(mine && { following: (db.subs[owner] || []).length }) },
+    items: list.map(v => view(v, uid)) };
+}
+async function setAvatar(uid, data) {
+  const buf = Buffer.from(data, 'base64');
+  if (buf.length < 100 || buf[0] !== 0xff || buf[1] !== 0xd8) throw new Error('не JPEG');
+  const name = `ava-${pid(uid)}-${Date.now().toString(36)}.jpg`, src = path.join(TMP, 'in-' + name), out = path.join(TMP, 'out-' + name);
+  try {
+    fs.writeFileSync(src, buf);
+    // перекодируем у себя: в хранилище попадает только настоящая картинка без метаданных
+    await run(['-y', '-f', 'mjpeg', '-i', src, '-frames:v', '1', '-vf', "crop='min(iw,ih)':'min(iw,ih)',scale=320:320", '-map_metadata', '-1', out]);
+    await store.put(name, out);
+    return name;
+  } finally { fs.rmSync(src, { force: true }); fs.rmSync(out, { force: true }); }
+}
+const dropAvatar = p => { if (p?.ava) store.del(p.ava).catch(e => console.error('delete:', e.message)); };
+const avaBusy = new Set();
+const view = (v, uid) => ({ author: person(v.owner), id: v.id, kind: v.kind, title: v.title, desc: v.desc, tags: v.tags, sec: v.sec, short: v.short, views: v.views,
   likes: v.likes.length, peaches: v.peaches || 0, liked: v.likes.includes(uid), saved: !!v.saves?.[uid], comments: v.comments.length, mine: v.owner === uid,
   src: fileUrl(v.file), thumb: fileUrl(v.thumb) });
 
@@ -584,11 +622,51 @@ async function handleApi(req, res, url) {
   const uid = user.id, admin = isAdmin(uid), post = req.method === 'POST';
   const [, , root, id, action, sub] = url.pathname.split('/');
 
-  if (root === 'me') return send(res, 200, { lang: db.lang[uid] || null, maxMb: MAX_FILE / 1048576, ...quota(uid) });
+  if (root === 'me') return send(res, 200, { lang: db.lang[uid] || null, me: person(uid), maxMb: MAX_FILE / 1048576, ...quota(uid) });
   if (root === 'mine') {
     const items = db.videos.filter(v => v.owner === uid).sort((a, b) => b.at - a.at).slice(0, 20).map(v => ({ id: v.id, title: v.title,
       status: v.ready ? (v.hidden ? 'hidden' : 'ready') : v.failed ? 'failed' : 'processing', reason: v.failed, thumb: v.ready ? fileUrl(v.thumb) : '' }));
     return send(res, 200, { items });
+  }
+  if (root === 'profile' && post) { // свои имя, описание, персик-аватарка и обложка
+    const b = await json(req), name = clean(b.name).slice(0, 40), p = db.prof[uid] || {};
+    if (name && (name.length < 2 || name.length > 24)) return send(res, 400, { error: 'Имя от 2 до 24 символов' });
+    if (name && /^(гость|guest|гість|oaspete)|redpeach|админ|admin/i.test(name) && !admin) return send(res, 400, { error: 'Это имя нельзя использовать' });
+    if (name && Object.entries(db.prof).some(([u, x]) => u !== String(uid) && x.name?.toLowerCase() === name.toLowerCase())) return send(res, 409, { error: 'Это имя занято' });
+    Object.assign(p, { name, bio: clean(b.bio).slice(0, 150) });
+    if (Number.isInteger(b.peach) && b.peach >= 0 && b.peach < 12) { dropAvatar(p); delete p.ava; p.peach = b.peach; }
+    db.prof[uid] = p; save();
+    return send(res, 200, person(uid));
+  }
+  if (root === 'avatar' && post) {
+    const { data } = JSON.parse((await readBody(req, 500000)).toString() || '{}');
+    if (avaBusy.has(uid)) return send(res, 429, { error: 'Не так быстро' });
+    avaBusy.add(uid);
+    try {
+      const name = await setAvatar(uid, String(data || ''));
+      const p = db.prof[uid] ||= {}; dropAvatar(p); p.ava = name; save();
+      return send(res, 200, person(uid));
+    } catch (e) { console.error('avatar:', e.message); return send(res, 400, { error: 'Не удалось обработать картинку' }); }
+    finally { avaBusy.delete(uid); }
+  }
+  if (root === 'follow' && post) {
+    const { id: who, on } = await json(req), target = byPid(who);
+    if (!target || db.banned[target]) return send(res, 404, { error: 'Профиль недоступен' });
+    if (target === String(uid)) return send(res, 400, { error: 'Нельзя подписаться на себя' });
+    const list = new Set(db.subs[uid]); on ? list.add(target) : list.delete(target);
+    db.subs[uid] = [...list]; save();
+    return send(res, 200, { followed: list.has(target), followers: followers(target).length });
+  }
+  if (root === 'people' && post) { // только свои списки
+    const { list } = await json(req);
+    const ids = list === 'followers' ? followers(uid) : db.subs[uid] || [];
+    return send(res, 200, { items: ids.filter(u => !db.banned[u]).slice(-200).reverse().map(person) });
+  }
+  if (root === 'reset' && post && admin) { // модератор стирает чужие имя, описание и фото
+    const target = byPid((await json(req)).id);
+    if (!target) return send(res, 404, { error: 'Профиль недоступен' });
+    dropAvatar(db.prof[target]); delete db.prof[target]; save();
+    return send(res, 200, {});
   }
   if (root === 'wallet') {
     const name = await loadBotName();
@@ -602,7 +680,18 @@ async function handleApi(req, res, url) {
     return r.ok ? send(res, 200, { url: r.result }) : send(res, 502, { error: 'Не удалось создать счёт' });
   }
   if (root === 'feed' && post) {
-    const { exclude, saved } = JSON.parse((await readBody(req, 200000)).toString() || '{}'); // то, что уже в ленте
+    const { exclude, saved, profile: who, q } = JSON.parse((await readBody(req, 200000)).toString() || '{}'); // то, что уже в ленте
+    const visible = () => db.videos.filter(v => v.ready && !v.hidden && v.kind === 'video').reverse();
+    if (who) {
+      const owner = byPid(who);
+      if (!owner || db.banned[owner]) return send(res, 404, { error: 'Профиль недоступен' });
+      return send(res, 200, { more: false, ...profile(owner, uid, admin) });
+    }
+    if (typeof q === 'string') { // поиск: все слова запроса в названии, описании, тегах или нике
+      const words = q.toLowerCase().slice(0, 100).split(/\s+/).filter(Boolean);
+      const list = visible().filter(v => { const text = `${v.title} ${v.desc} ${v.tags} ${person(v.owner).name}`.toLowerCase(); return words.every(w => text.includes(w)); });
+      return send(res, 200, { admin, more: false, items: list.slice(0, 60).map(v => view(v, uid)) });
+    }
     if (saved) { // избранное: новое сверху
       const list = db.videos.filter(v => v.ready && !v.hidden && v.saves?.[uid]).sort((a, b) => b.saves[uid] - a.saves[uid]);
       return send(res, 200, { admin, items: list.map(v => view(v, uid)), more: false });
@@ -677,28 +766,35 @@ async function handleApi(req, res, url) {
   const v = root === 'v' && find(id);
   if (!v || !v.ready || (v.hidden && !admin)) return send(res, 404, { error: 'Ролик недоступен' });
   if (action === 'comments') {
-    if (post && sub) {
-      const i = v.comments.findIndex(c => c.id === sub);
-      if (i < 0 || (!admin && (v.comments[i].uid !== uid || v.comments[i].peach))) return send(res, 403, { error: 'Нет доступа' });
-      v.comments.splice(i, 1); save();
+    if (post && sub && url.pathname.split('/')[6] === 'like') {
+      const c = v.comments.find(c => c.id === sub && !c.peach);
+      if (!c) return send(res, 404, { error: 'Комментарий удалён' });
+      c.likes ||= [];
+      const i = c.likes.indexOf(uid); i < 0 ? c.likes.push(uid) : c.likes.splice(i, 1); save();
+    } else if (post && sub) {
+      const c = v.comments.find(c => c.id === sub);
+      if (!c || (!admin && (c.uid !== uid || c.peach))) return send(res, 403, { error: 'Нет доступа' });
+      v.comments = v.comments.filter(x => x !== c && x.to !== c.id); save(); // вместе с ответами
     } else if (post) {
-      const text = String((await json(req)).text || '').trim().slice(0, 500);
+      const body = await json(req), text = String(body.text || '').trim().slice(0, 500);
+      const parent = body.reply && v.comments.find(c => c.id === body.reply && !c.peach);
+      if (body.reply && !parent) return send(res, 404, { error: 'Комментарий удалён' });
       if (!text) return send(res, 400, { error: 'Пустой комментарий' });
       if (v.comments.some(c => c.uid === uid && !c.peach && Date.now() - c.at < 3000)) return send(res, 429, { error: 'Не так быстро' });
-      v.comments.push({ id: crypto.randomUUID().slice(0, 8), uid, text, at: Date.now() }); save();
+      v.comments.push({ id: crypto.randomUUID().slice(0, 8), uid, text, at: Date.now(), ...(parent && { to: parent.to || parent.id }) }); save(); // один уровень ответов
     }
-    return send(res, 200, { total: v.peaches || 0, items: v.comments.map(c => ({ id: c.id, name: nick(c.uid), text: c.text, peach: c.peach, can: admin || (!c.peach && c.uid === uid), uid: admin ? c.uid : undefined })) });
+    return send(res, 200, { total: v.peaches || 0, items: v.comments.map(c => ({ id: c.id, name: person(c.uid).name, user: person(c.uid), at: c.at, to: c.to, likes: c.likes?.length || 0, liked: !!c.likes?.includes(uid), text: c.text, peach: c.peach, gift: c.gift, can: admin || (!c.peach && c.uid === uid), uid: admin ? c.uid : undefined })) });
   }
   if (!post) return send(res, 404, {});
   if (action === 'like') { const i = v.likes.indexOf(uid); i < 0 ? v.likes.push(uid) : v.likes.splice(i, 1); save(); return send(res, 200, { liked: i < 0, likes: v.likes.length }); }
   if (action === 'donate') {
-    const n = Number((await json(req)).amount);
-    if (!validAmount(n)) return send(res, 400, { error: 'Неверная сумма' });
+    const b = await json(req), n = Number(b.amount), gift = b.gift ? String(b.gift) : undefined;
+    if (!validAmount(n) || (gift && !(Object.hasOwn(GIFTS, gift) && GIFTS[gift] === n))) return send(res, 400, { error: 'Неверная сумма' });
     if (v.owner === uid) return send(res, 400, { error: 'Нельзя отправить самому себе' });
     if (!find(v.id)) return send(res, 404, { error: 'Ролик недоступен' });
     if (balance(uid) < n) return send(res, 402, { error: 'Не хватает персиков' });
     addPeaches(uid, -n); addPeaches(v.owner, n); v.peaches = (v.peaches || 0) + n;
-    v.comments.push({ id: crypto.randomUUID().slice(0, 8), uid, text: '', peach: n, at: Date.now() }); // подарок виден в комментариях
+    v.comments.push({ id: crypto.randomUUID().slice(0, 8), uid, text: '', peach: n, gift, at: Date.now() }); // подарок виден в комментариях
     await flush();
     if (!db.banned[v.owner] && !isAdmin(v.owner)) say(v.owner, notes(v.owner).gift(n, v.title));
     return send(res, 200, { balance: balance(uid), peaches: v.peaches });
@@ -751,7 +847,7 @@ const server = http.createServer((req, res) => {
   if (url.pathname.startsWith('/api/')) return handleApi(req, res, url).catch(fail);
   if (url.pathname.startsWith('/media/')) return media(req, res, url).catch(fail);
   const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-  if (!['index.html', 'app.js', 'terms.js', 'peach.svg'].includes(name)) return send(res, 404, {});
+  if (!['index.html', 'app.js', 'terms.js', 'gifts.js', 'peach.svg'].includes(name)) return send(res, 404, {});
   const gzip = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
   res.writeHead(200, { 'content-type': TYPES[path.extname(name)], 'cache-control': 'no-cache', ...(gzip && { 'content-encoding': 'gzip' }) });
   const file = fs.createReadStream(path.join(__dirname, 'public', name));
