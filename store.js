@@ -19,10 +19,13 @@ async function connect() {
   const tg = require('telegram'), { StringSession } = require('telegram/sessions');
   Api = tg.Api; bigInt = require('big-integer');
   client = new tg.TelegramClient(new StringSession(E.TG_SESSION), Number(E.TG_API_ID), E.TG_API_HASH, { connectionRetries: 10, floodSleepThreshold: 300 });
+  console.log('[db] подключаюсь к Telegram');
   await client.connect();
+  console.log('[db] подключён, проверяю сессию');
   if (!await client.checkAuthorization()) throw new Error('TG_SESSION не действует, получите новую: node login.js');
   // ищем свои каналы и только потом создаём недостающие
   const wanted = new Map(['files', ...Object.keys(TABLES)].map(k => [`${PREFIX} · ${k}`, k]));
+  console.log('[db] ищу каналы');
   for await (const d of client.iterDialogs({})) {
     const key = wanted.get(d.entity?.title);
     if (key && d.entity.creator && !d.entity.left) channels[key] ||= d.entity;
@@ -32,6 +35,7 @@ async function connect() {
     channels[key] = r.chats[0];
     console.log('Создан канал', title);
   }
+  console.log('[db] каналы найдены:', Object.keys(channels).join(', '));
   // оглавление файлов восстанавливается из самого канала
   for await (const m of client.iterMessages(channels.files, {})) {
     const name = /^#f (\S+)$/.exec(m.message || '')?.[1];
@@ -92,6 +96,7 @@ async function load() {
   const db = empty();
   let any = false;
   for (const key of Object.keys(TABLES)) {
+    console.log('[db] читаю таблицу', key);
     const data = await readTable(key);
     if (data) { any = true; Object.assign(db, data); saved[key] = pick(db, key); }
   }

@@ -717,6 +717,7 @@ const server = http.createServer((req, res) => {
     if (req.headers['x-telegram-bot-api-secret-token'] !== WEBHOOK_SECRET) { send(res, 401, { ok: false }); return req.destroy(); }
     return readBody(req, 2 * 1048576).then(async b => {
       const update = JSON.parse(b);
+      console.log('[upd]', Object.keys(update).filter(k => k !== 'update_id').join(','), update.message?.text?.split(' ')[0] || '');
       if (update.message?.successful_payment) { await onUpdate(update); return send(res, 200, { ok: true }); } // отвечаем только после записи
       send(res, 200, { ok: true }); return onUpdate(update);
     }).catch(fail);
@@ -746,6 +747,8 @@ const start = () => server.listen(PORT, async () => {
   await loadBotName();
   const r = await api('setWebhook', { url: EXTERNAL_URL + WEBHOOK_PATH, secret_token: WEBHOOK_SECRET, allowed_updates: ['message', 'callback_query', 'pre_checkout_query'] });
   if (r.ok) console.log('✅ Webhook установлен');
+  const w = (await api('getWebhookInfo', {})).result;
+  console.log('[webhook] в очереди:', w?.pending_update_count, 'последняя ошибка:', w?.last_error_message || 'нет');
   keepAliveLoop(); heartbeatLoop();
 });
 start();
