@@ -20,7 +20,9 @@ const store = require('./store');
 const { MEDIA, TMP } = store;
 let db, timer;
 const flush = () => { clearTimeout(timer); timer = null; return store.persist(db).catch(e => { console.error('save:', e.message); save(5000); }); };
-const save = (ms = 15000) => // пачками: каждая запись — это файл в канале { timer ||= setTimeout(flush, ms); };
+const save = (ms = 15000) => { // пачками: каждая запись — это файл в канале
+  timer ||= setTimeout(flush, ms);
+};
 process.on('SIGTERM', () => (db ? flush() : Promise.resolve()).then(() => store.close()).finally(() => process.exit(0)));
 process.on('uncaughtException', e => console.error('Uncaught Exception:', e));
 process.on('unhandledRejection', e => console.error('Unhandled Rejection:', e));
