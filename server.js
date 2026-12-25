@@ -345,18 +345,24 @@ async function processUpload(id) {
   let again = false, made = [];
   try {
     v.tries = (v.tries || 0) + 1;
+    let t0 = Date.now(); const lap = s => { console.log('[video]', v.id, s, ((Date.now() - t0) / 1000).toFixed(1) + 'с'); t0 = Date.now(); };
     await flush(); // счётчик переживает падение сервера
+    lap('запись базы');
     if (v.tries > 3) throw new Error('не обработалось за 3 попытки');
     if (!fs.existsSync(src)) await store.get(v.raw, src);
     const info = await probe(src);
+    lap('чтение исходника');
     if (!info.video) throw new Error('Файл не похож на фото или видео');
     if (!info.sec || info.sec > MAX_SEC + 1) throw new Error('Видео длиннее 3 минут');
     v.sec = Math.round(info.sec); v.short = true;
     v.file = v.id + '.mp4'; v.thumb = v.id + '.jpg';
     made = [v.file, v.thumb];
     await encodeVideo(src, info, out(v.file));
+    lap('кодирование');
     await run(['-y', '-ss', String(Math.min(1, info.sec / 2)), '-i', out(v.file), '-frames:v', '1', '-vf', 'scale=480:-2', out(v.thumb)]);
-    for (const f of made) await store.put(f, out(f));
+    lap('превью');
+    await Promise.all(made.map(f => store.put(f, out(f))));
+    lap('отправка в канал');
     if (!find(v.id)) return Promise.all(made.map(f => store.del(f))); // удалили, пока обрабатывался
     const raw = v.raw;
     v.bytes = made.reduce((n, f) => n + fs.statSync(out(f)).size, 0);

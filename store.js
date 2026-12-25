@@ -42,7 +42,7 @@ async function connect() {
     if (name && m.media?.document && !files.has(name)) files.set(name, { id: m.id, size: Number(String(m.media.document.size)) });
   }
 }
-const send = (key, file, caption) => client.sendFile(channels[key], { file, caption, forceDocument: true, workers: 1 });
+const send = (key, file, caption) => client.sendFile(channels[key], { file, caption, forceDocument: true, workers: 4 });
 
 // ---- таблицы ----
 async function readTable(key) {
