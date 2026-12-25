@@ -478,7 +478,7 @@ async function readBody(req, max) {
 // в B2 файл отдаётся напрямую по подписанной ссылке, локально через /media
 const fileUrl = (file, ms, absolute) => store.remote ? store.link(file, Math.min(Math.round((ms || 432e5) / 1000), 604800)) : (absolute ? EXTERNAL_URL + '/' : '') + signed(file, ms);
 const json = async req => JSON.parse((await readBody(req, 16000)).toString() || '{}');
-const TYPES = { '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png' };
+const TYPES = { '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml' };
 function media(req, res, url) {
   const file = path.basename(url.pathname), e = url.searchParams.get('e'), full = path.join(MEDIA, file);
   if (url.searchParams.get('s') !== sign(file, e) || Date.now() > Number(e) || !fs.existsSync(full)) return send(res, 403, {});
@@ -656,7 +656,7 @@ const server = http.createServer((req, res) => {
   if (url.pathname.startsWith('/api/')) return handleApi(req, res, url).catch(fail);
   if (url.pathname.startsWith('/media/')) return media(req, res, url);
   const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-  if (!['index.html', 'app.js', 'terms.js', 'peach.png'].includes(name)) return send(res, 404, {});
+  if (!['index.html', 'app.js', 'terms.js', 'peach.svg'].includes(name)) return send(res, 404, {});
   const gzip = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
   res.writeHead(200, { 'content-type': TYPES[path.extname(name)], 'cache-control': 'no-cache', ...(gzip && { 'content-encoding': 'gzip' }) });
   const file = fs.createReadStream(path.join(__dirname, 'public', name));
