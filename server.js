@@ -18,6 +18,7 @@ const MAX_STORAGE = Number(process.env.MAX_STORAGE_GB || 1000) * 1e9; // пре�
 
 const store = require('./store');
 const { MEDIA, TMP } = store;
+const createContests = require('./contest');
 let db, timer;
 const flush = () => { clearTimeout(timer); timer = null; return store.persist(db).catch(e => { console.error('save:', e.message); save(5000); }); };
 const save = (ms = 15000) => { // пачками: каждая запись — это файл в канале
@@ -74,7 +75,9 @@ function ban(uid) {
   dropAvatar(db.prof[uid]); delete db.prof[uid]; delete db.subs[uid];
   for (const u in db.subs) db.subs[u] = db.subs[u].filter(x => x !== String(uid));
   for (const [id, u] of uploads) if (String(u.owner) === String(uid)) dropUpload(id);
-  save(); return true;
+  save();
+  contests.banned().catch(e => console.error('contest:', e.message));
+  return true;
 }
 
 const modButtons = v => ({ inline_keyboard: [
@@ -104,6 +107,10 @@ async function sendReport(v, by, reason) {
   for (const f of [clip, copy]) if (f) fs.rmSync(f, { force: true });
 }
 
+const contests = createContests({ api, say, save, flush, ADMIN_ID, getDb: () => db, audience: () => audience(), botName: () => loadBotName(),
+  videoLink: v => fileUrl(v.file, 7 * 864e5, true), openButton: uid => ({ reply_markup: { inline_keyboard: [[openApp(uid)]] } }) });
+const openApp = uid => ({ text: (T[db.lang[uid]] || T.ru).open, web_app: { url: `${EXTERNAL_URL}/?lang=${db.lang[uid] || 'ru'}` } });
+
 async function onUpdate(u) {
   const m = u.message, q = u.callback_query;
   if (m?.successful_payment) return paid(m.successful_payment); // оплата зачисляется даже забаненному, но молча
@@ -117,8 +124,13 @@ async function onUpdate(u) {
   const isNew = !db.users[from.id] && !db.lang[from.id] && !db.adults[from.id];
   // дата первого появления нужна для лимита новичков; 1 — был в боте ещё до этого учёта
   if ((q || m.chat.type === 'private') && !db.users[from.id]) { db.users[from.id] = isNew ? Date.now() : 1; save(); }
+  contests.seen(from);
   if (m?.chat.type === 'private') {
     const [cmd, arg] = (m.text || '').split(/\s+/);
+    if (isAdmin(m.from.id)) {
+      if (cmd === '/ref' || cmd === '/contests') { draft = null; adDraft = false; }
+      if (await contests.message(m, cmd)) return;
+    }
     if (isAdmin(m.from.id) && /^\d+$/.test(arg || '')) {
       if (cmd === '/ban') return say(m.chat.id, ban(arg) ? `Забанен ${arg}, его ролики удалены` : 'Админа забанить нельзя');
       if (cmd === '/unban') { delete db.banned[arg]; save(); return say(m.chat.id, 'Разбанен ' + arg); }
@@ -144,12 +156,14 @@ async function onUpdate(u) {
     }
     if (cmd === '/terms') return sendTerms(m.chat.id, db.lang[m.from.id] || String(m.from.language_code).slice(0, 2));
     if (cmd === '/paysupport') return say(m.chat.id, 'Вопросы по оплате · Payment support: @kurihama'); // Telegram требует эту команду у ботов с оплатой
+    if (cmd === '/contest') return contests.show(m.from.id);
     if (cmd !== '/start') return;
-    if (isNew) referral(m.from.id, arg);
+    if (isNew) referral(m.from, arg);
     if (T[db.lang[m.from.id]]) return askAge(m.chat.id, db.lang[m.from.id]); // язык уже выбран
     return askLang(m.chat.id);
   }
   if (!q?.data) return;
+  if (q.data.startsWith('rc:')) return contests.callback(q);
   const [kind, value, ref] = q.data.split(':'), answer = text => api('answerCallbackQuery', { callback_query_id: q.id, text });
   if (kind === 'addel') {
     if (!isAdmin(q.from.id)) return answer('Нет доступа');
@@ -173,7 +187,7 @@ async function onUpdate(u) {
     const v = find(value);
     if (!v) return answer('Ролика уже нет');
     if (kind === 'del') removeVideo(v);
-    else if (kind === 'keep') { delete v.report; v.hidden = false; save(); }
+    else if (kind === 'keep') { delete v.report; v.hidden = false; save(); contests.published(v.owner).catch(e => console.error('contest:', e.message)); }
     else if (!ban(v.owner)) removeVideo(v);
     const done = { del: '🗑 Удалено', ban: '⛔ Автор забанен, ролики удалены', keep: '✅ Оставлено' }[kind];
     await answer(done);
@@ -194,13 +208,22 @@ async function onUpdate(u) {
     if (value !== 'yes') { delete db.adults[q.from.id]; save(); return say(chat, t.bye); }
     db.adults[q.from.id] = Date.now(); save();
     await sendEmoji(chat, EMOJI.done);
-    await say(chat, t.enter, { reply_markup: { inline_keyboard: [[{ text: t.open, web_app: { url: `${EXTERNAL_URL}/?lang=${db.lang[q.from.id] || 'ru'}` } }]] } });
+    await say(chat, t.enter, { reply_markup: { inline_keyboard: [[openApp(q.from.id)]] } });
+    await contests.adult(q.from);
   }
 }
 
 // ====== МЕНЮ КОМАНД И ПРАВИЛА ======
-const COMMANDS = { ru: ['Запустить', 'Условия использования'], en: ['Start', 'Terms of use'], uk: ['Запустити', 'Умови користування'], ro: ['Pornește', 'Termeni de utilizare'] };
-const setCommands = (lang, extra = {}) => api('setMyCommands', { commands: ['start', 'terms'].map((command, i) => ({ command, description: COMMANDS[lang][i] })), ...extra });
+const COMMANDS = { ru: ['Запустить', 'Условия использования', 'Моя реферальная ссылка'], en: ['Start', 'Terms of use', 'My referral link'], uk: ['Запустити', 'Умови користування', 'Моє реферальне посилання'], ro: ['Pornește', 'Termeni de utilizare', 'Linkul meu de invitație'] };
+const setCommands = (lang, extra = {}) => api('setMyCommands', { commands: ['start', 'terms', 'contest'].map((command, i) => ({ command, description: COMMANDS[lang][i] })), ...extra });
+// у тех, кто выбрал язык, своё меню в чате: без обновления новые команды в нём не появятся
+async function refreshChatMenus() {
+  for (const [id, lang] of Object.entries(db.lang)) {
+    if (db.banned[id] || !COMMANDS[lang]) continue;
+    const r = await setCommands(lang, { scope: { type: 'chat', chat_id: Number(id) } });
+    await pause(r.error_code === 429 ? (r.parameters?.retry_after || 1) * 1000 : 100);
+  }
+}
 async function setMenu() {
   await setCommands('ru');
   for (const l of Object.keys(COMMANDS)) await setCommands(l, { language_code: l });
@@ -233,11 +256,12 @@ const NOTE = {
 };
 const notes = uid => NOTE[db.lang[uid]] || NOTE.ru;
 // друг считается новым, только если раньше не открывал бота
-function referral(newId, arg) {
-  const by = /^ref_(\d+)$/.exec(arg || '')?.[1];
+function referral(friend, arg) {
+  const newId = friend.id, by = /^ref_(\d+)$/.exec(arg || '')?.[1];
   if (!by || by === String(newId) || db.refs[newId] || db.banned[by] || !(db.users[by] || db.adults[by])) return;
   db.refs[newId] = by; addPeaches(by, REF_BONUS); save();
   if (!isAdmin(by)) say(by, notes(by).ref(REF_BONUS));
+  contests.joined(by, friend).catch(e => console.error('contest:', e.message));
 }
 // payload счёта: peach:<кто платит>:<сколько>
 function parseOrder(p) {
@@ -392,6 +416,7 @@ async function processUpload(id) {
     lap('опубликовано');
     finish().catch(e => console.error('store, исходник сохранён, повтор после перезапуска:', v.id, e.message));
     tell(v.owner, `✅ «${v.title}»`);
+    contests.published(v.owner).catch(e => console.error('contest:', e.message));
     if (process.env.NOTIFY_UPLOADS !== '0' && !isAdmin(v.owner))
       say(ADMIN_ID, `🆕 Опубликован: ${v.title}\nАвтор: ${v.owner}\n${fileUrl(v.file, 864e5, true)}`, { reply_markup: modButtons(v) });
   } catch (e) {
@@ -744,7 +769,7 @@ async function handleApi(req, res, url) {
       if (q.left === 0) { dropUpload(id); return send(res, 429, { error: 'limit', limit: q.limit }); }
       db.ups[uid] = [...(db.ups[uid] || []).filter(at => Date.now() - at < DAY), Date.now()];
       uploads.delete(id);
-      const v = { id, owner: uid, ...u.meta, ready: false, hidden: false, bytes: u.size, views: 0, likes: [], comments: [], at: Date.now() };
+      const v = { id, owner: uid, ...u.meta, ready: false, hidden: false, bytes: u.size, views: 0, likes: [], comments: [], at: Date.now(), sent: Date.now() };
       db.videos.push(v);
       await flush();
       // исходник сразу в хранилище: перезапуск сервера больше не теряет ролик
@@ -868,6 +893,7 @@ const start = () => server.listen(PORT, async () => {
   console.log('✅ База загружена');
   await loadEmoji();
   await setMenu();
+  refreshChatMenus().catch(e => console.error('menu:', e.message));
   await loadBotName();
   const r = await api('setWebhook', { url: EXTERNAL_URL + WEBHOOK_PATH, secret_token: WEBHOOK_SECRET, allowed_updates: ['message', 'callback_query', 'pre_checkout_query'] });
   if (r.ok) console.log('✅ Webhook установлен');
