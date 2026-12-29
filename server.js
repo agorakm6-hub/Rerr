@@ -157,6 +157,7 @@ async function onUpdate(u) {
     if (cmd === '/terms') return sendTerms(m.chat.id, db.lang[m.from.id] || String(m.from.language_code).slice(0, 2));
     if (cmd === '/paysupport') return say(m.chat.id, 'Вопросы по оплате · Payment support: @kurihama'); // Telegram требует эту команду у ботов с оплатой
     if (cmd === '/contest') return contests.show(m.from.id);
+    if (cmd === '/top' && isAdmin(m.from.id)) return contests.top(m.chat.id);
     if (cmd !== '/start') return;
     if (isNew) referral(m.from, arg);
     if (T[db.lang[m.from.id]]) return askAge(m.chat.id, db.lang[m.from.id]); // язык уже выбран
