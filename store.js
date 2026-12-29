@@ -9,7 +9,7 @@ const remoteOn = !!E.TG_SESSION;
 if (E.RENDER && !remoteOn) throw new Error('Заполни TG_API_ID, TG_API_HASH, TG_SESSION в настройках Render');
 
 const PREFIX = E.TG_DB_NAME || 'RedPeachBd', KEEP = 5, CACHE_MAX = Number(E.CACHE_MB || 1000) * 1048576;
-const TABLES = { users: ['adults', 'lang', 'users', 'prof', 'subs'], bans: ['banned'], bank: ['bal', 'pays', 'refs', 'contests'], videos: ['videos'], stats: ['hist', 'ups'], ads: ['ads'] };
+const TABLES = { users: ['adults', 'lang', 'users', 'prof', 'subs'], bans: ['banned'], bank: ['bal', 'pays', 'contests'], refs: ['refs'], videos: ['videos'], stats: ['hist', 'ups'], ads: ['ads'] };
 const empty = () => ({ adults: {}, banned: {}, lang: {}, users: {}, ups: {}, hist: {}, ads: [], bal: {}, pays: {}, refs: {}, contests: [], prof: {}, subs: {}, videos: [] });
 
 let client, Api, bigInt;
@@ -104,6 +104,8 @@ async function load() {
     const old = await fromTurso();
     if (old) { await persist(old); console.log('Записи из Turso перенесены в каналы'); return old; }
   }
+  // рефералы переехали из канала bank в свой: переносим сразу, пока bank не перезаписан без них
+  if (any && !saved.refs) { await writeTable('refs', pick(db, 'refs')); saved.refs = pick(db, 'refs'); }
   return db;
 }
 let chain = Promise.resolve();
